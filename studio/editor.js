@@ -180,7 +180,7 @@ function focusAt(){
  if(!c||selected===c.id)return
  selected=c.id;style={...c.style};sync()
  document.querySelectorAll('.clip').forEach((el,i)=>el.classList.toggle('selected',clips[i].id===selected))
- $('delete').disabled=$('duplicate').disabled=false
+ $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=false
  $('hint').textContent=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))
 }
 function seek(t){pause();at=clamp(t,0,end);preview()}
@@ -233,7 +233,9 @@ function backup(){
  catch{say('이 탭에 임시 저장할 공간이 부족합니다. 탭을 닫지 마세요.')}
 }
 window.addEventListener('pagehide',backup)
+let refineSpeech
 function clearProject(){
+ refineSpeech=null
  pause()
  clearResult()
  words=[];clips=[];info=null;speech=null;historyBack=[];historyNext=[];selected=null;manual=false;at=0;end=24*60/bpm
@@ -257,7 +259,7 @@ $('stopjob').onclick=()=>{cancelled=true;abortTask?.()}
 function runJob(script,data,transfer=[],onInk){
  return new Promise((resolve,reject)=>{
   if(cancelled)return reject(Error('작업을 취소했어요.'))
-  const worker=new Worker('./studio/'+script+'.js?v=20',{type:'module'})
+  const worker=new Worker('./studio/'+script+'.js?v=21',{type:'module'})
   function close(){worker.terminate();abortTask=null}
   const fail=msg=>{close();reject(Error(msg))}
   abortTask=()=>fail('작업을 취소했어요.')
@@ -295,7 +297,17 @@ async function analyzeFile(saved){
  if(!saved&&$('model').value!=='manual'){
   say('음성 모델 준비 중 · 첫 실행은 시간이 걸려요.')
   const r=await runJob('recognize',{lang:$('lang').value,quality:$('model').value,samples},[samples.buffer])
-  words=r.words
+  refineSpeech=speechTiming(pcm,48000)
+  words=r.words.map((w,i)=>refineSpeech(w,r.words[i+1]))
+  for(let i=1;i<words.length;i++){
+   const prev=words[i-1],cur=words[i]
+   if(prev.end>cur.start){
+    if(prev.end>r.words[i].start&&prev.end<cur.end-.05){
+     words[i]=refineSpeech({...cur,start:prev.end},r.words[i+1])
+    }
+    if(prev.end>words[i].start&&prev.end<words[i].end-.045)words[i].start=prev.end
+   }
+  }
  }
  videos.forEach(v=>{v.muted=true;v.currentTime=0})
  if(saved){
@@ -338,6 +350,22 @@ function edit(i){
 }
 $('addword').onclick=()=>edit(-1)
 $('cancel').onclick=()=>$('edit').close()
+$('adjust').onclick=()=>{if(active())edit(active().w)}
+function changeRange(action){
+ const w={text:$('wordtext').value,start:+$('from').value,end:+$('to').value}
+ if(!(w.start>=0&&w.start<w.end&&w.end<=info.duration+.001))return
+ if(action==='auto'){
+  refineSpeech??=speechTiming(speech.getChannelData(0),48000)
+  const corrected=refineSpeech(w)
+  $('from').value=corrected.start
+  $('to').value=+corrected.end.toFixed(4)
+ }else $('to').value=+Math.min(info.duration,Math.max(w.start+.01,w.end+action)).toFixed(4)
+ $('problem').textContent=''
+ $('sample').click()
+}
+$('correct').onclick=()=>changeRange('auto')
+$('shorten').onclick=()=>changeRange(-.1)
+$('lengthen').onclick=()=>changeRange(.1)
 $('sample').onclick=()=>audition(+$('from').value,+$('to').value)
 $('edit').querySelector('form').onsubmit=e=>{
  e.preventDefault()
@@ -404,7 +432,7 @@ function draw(dirty=true){
  }
  $('shade').style.left=$('marker').style.left=end*px()+'px';$('duration').textContent='/ '+fmt(end)
  $('end').value=+end.toFixed(3)
- $('delete').disabled=$('duplicate').disabled=!active()
+ $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=!active()
  $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+'   /   ← → 위치 이동':'눈금을 클릭해 재생 위치를 바꾸세요.'
  if(dirty)changed();preview()
 }

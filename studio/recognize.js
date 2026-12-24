@@ -30,7 +30,7 @@ function timed(chunks,offset,duration){
  for(let i=0;i<chunks.length;i++){
   const ch=chunks[i],parts=ch.text.trim().split(/\s+/).filter(Boolean)
   if(!parts.length)continue
-  let a=Math.max(0,ch.timestamp[0]??0),b=Math.min(duration,ch.timestamp[1]??chunks[i+1]?.timestamp[0]??a+.45)
+  let a=Math.max(0,ch.timestamp[0]??0),b=Math.min(duration,ch.timestamp[1]??chunks[i+1]?.timestamp[0]??a+Math.max(.45,parts.join("").length*.18))
   if(a>=duration)continue
   b=Math.min(duration,Math.max(b,a+.06))
   const unit=(b-a)/parts.join('').length
