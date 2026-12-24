@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Flowcut — 어절 영상 편집기</title><link rel="stylesheet" href="./studio/style.css?v=20"></head>
+<body><header><div class="brand"><i>///</i> flowcut</div><span class="badge">LOCAL 2.0</span><span class="divider"></span><span id="filename">새 프로젝트</span>
+<button id="stopjob" hidden>작업 취소</button><div class="grow"></div><button id="undo" title="실행 취소 (Ctrl+Z)" data-icon="undo"></button><button id="redo" title="다시 실행 (Ctrl+Shift+Z)" data-icon="redo"></button>
+<select id="quality" aria-label="저장 화질" title="최대 해상도와 프레임 수"><option value="eco">절전 · 720p</option><option value="full">고화질 · 1080p</option></select><button id="export" class="primary" data-icon="save" disabled>MP4 내보내기</button><button id="showResult" hidden>결과 확인</button><a hidden id="download" class="primary" download="Flowcut.mp4">MP4 저장</a></header>
+<main><div class="workspace">
+<section class="preview"><div class="top"><h2 data-icon="screen">미리보기</h2><span id="resolution">원본 비율</span><label class="btn" for="file" data-icon="folder">영상 선택</label></div>
+<div id="screen">
+<div id="stage" hidden><video muted playsinline preload="auto"></video><video muted playsinline preload="auto" hidden></video><canvas id="caption"></canvas></div>
+<label id="drop" for="file"><div class="symbol" data-icon="upload"></div><strong>영상을 끌어다 놓으세요</strong><span>또는 클릭해서 내 PC에서 선택</span><small>MP4 · MOV · WEBM &nbsp; / &nbsp; 최대 5분 · 원본은 이 PC에만 남아요</small></label>
+<input id="file" type="file" accept="video/*" hidden></div>
+<div class="controls"><button id="home" data-icon="home" title="처음으로"></button><button id="play" data-icon="play" title="재생 / 일시정지 (Space)"></button><span id="clock">00:00.00</span><span id="duration">/ 00:16.00</span><div class="grow"></div><button id="full" data-icon="full" title="전체 화면"></button></div>
+<div class="analyze"><select id="lang" aria-label="영상 음성 언어"><option value="ko">한국어</option><option value="en">English</option></select><select id="model" aria-label="분석 모드"><option value="tiny">가볍게 · 42MB</option><option value="base">정밀 · 80MB</option><option value="manual">직접 구간 지정</option></select><button id="analyze" class="primary" data-icon="spark" disabled>영상 분석</button><span id="message" role="status">첫 분석 시 모델 다운로드 · 영상 업로드 없음</span></div></section>
+<section class="styles"><div class="top"><h2 data-icon="type">자막 스타일</h2><label class="toggle"><input id="show" type="checkbox" checked>표시</label></div>
+<div class="inside"><input id="text" placeholder="배치한 어절 선택" maxlength="80" disabled aria-label="클립 자막">
+<div id="presets"></div>
+<div class="pair"><select id="font" aria-label="글꼴"><option value="sans-serif">고딕</option><option value="serif">명조</option><option value="Impact,Arial Black,sans-serif">Impact</option><option value="Georgia,serif">Georgia</option><option value="Courier New,monospace">Mono</option><option value="궁서,Gungsuh,cursive">궁서</option><option value="Malgun Gothic,sans-serif">맑은 고딕</option><option value="Apple SD Gothic Neo,sans-serif">애플 고딕</option></select>
+<button id="bold" title="굵게"><b>B</b></button><button id="italic" title="기울임"><i>I</i></button><button id="underline" title="밑줄"><u>U</u></button></div>
+<div id="sliders"></div>
+<div class="colors"><label>글자<input type="color" id="color"></label><label>외곽선<input type="color" id="stroke"></label><label>배경<input type="color" id="bg"></label><label>그림자<input type="color" id="shadow"></label></div>
+<details><summary>위치 · 회전 · 세부 효과</summary><div class="pair"><input hidden id="fontfile" type="file" accept=".otf,.ttf,.woff,.woff2"><label for="fontfile" class="btn">+ 내 글꼴</label><label class="toggle"><input id="gradient" type="checkbox">그라데이션</label><input id="second" aria-label="그라데이션 끝색" type="color" style="width:35px"></div><div id="advanced"></div></details>
+<div class="pair"><button id="reset" title="기본 스타일">초기화</button><button id="apply" class="accent" data-icon="layers">일괄 적용</button></div>
+<small>화면에서 자막을 끌어 위치를 바꾸세요.</small></div></section>
+<section class="library"><div class="top"><h2 data-icon="list">어절 보관함 <b id="count">0</b></h2><select id="sort" aria-label="정렬"><option value="abc">가나다순</option><option value="time">시간순</option></select></div>
+<label class="search" data-icon="search"><input type="search" id="search" placeholder="어절 검색"></label>
+<div id="words"></div><div class="foot"><small>더블클릭으로 수정 · + 로 삽입</small><button id="addword" disabled>+ 어절 추가</button></div></section>
+</div>
+<section class="timeline"><div class="tools"><h2 data-icon="track">타임라인</h2>
+<button id="listen" data-icon="play" title="반주 듣기"></button><select id="beat" aria-label="반주"><option value="90">After Hours · 90 BPM</option><option value="120">Black Ice · 120 BPM</option><option value="100">Sunset Blvd · 100 BPM</option></select>
+<label data-icon="volume" title="반주 볼륨"><input type="range" min="0" max="100" value="45" id="vol"></label>
+<div class="grow"></div><button id="duplicate" data-icon="copy" title="복제"></button><button id="delete" data-icon="trash" title="선택 삭제"></button>
+<label data-icon="magnet"><select id="snap" aria-label="박자 맞춤"><option value="1">1박</option><option value=".5">1/2박</option><option value=".25" selected>1/4박</option><option value=".3333333333333333">셋잇단</option><option value="0">자유</option></select></label>
+<label data-icon="zoom"><input type="range" id="zoom" min="36" max="280" value="88" title="타임라인 확대"></label>
+<button id="cut" data-icon="cut">여기서 컷</button><label>끝 <input id="end" type="number" min=".04" max="300" step=".001" value="16">초</label></div>
+<div class="lanes"><aside><div>마디</div><div data-icon="film">영상 · 음성</div><div data-icon="music">반주</div></aside>
+<div id="scroll"><div id="rail"><div id="ruler"></div><div id="lane"></div><div id="wave"></div><div id="shade"></div><div id="marker" title="드래그로 종료 위치 조절"></div><div id="cursor"></div><div id="ghost" hidden></div></div></div></div>
+<div class="bottom"><span id="hint">눈금을 클릭해 재생 위치를 바꾸세요.</span><div class="grow"></div><span>Space &nbsp; 재생 / 정지 &nbsp; · &nbsp; Del &nbsp; 삭제</span></div></section>
+</main>
+<dialog id="edit"><form method="dialog"><h2>어절 수정</h2><input id="wordtext" maxlength="80" required placeholder="어절 입력"><div class="pair"><label>시작 (초)<input type="number" id="from" min="0" step=".0001" required></label><label>끝 (초)<input type="number" id="to" min="0" step=".0001" required></label></div><small>보관함의 변경은 이 어절을 사용한 클립에도 적용됩니다.</small><div id="problem"></div><div class="pair"><button type="button" id="sample" data-icon="play">듣기</button><div class="grow"></div><button type="button" id="cancel">취소</button><button class="primary">저장</button></div></form></dialog>
+<dialog id="result"><video id="final" controls playsinline></video><div class="pair"><button id="closeResult">편집으로 돌아가기</button><div class="grow"></div><a id="saveResult" class="primary" download="Flowcut.mp4">MP4 저장</a></div></dialog>
+<button id="menu" hidden>어절 수정</button><script src="./studio/editor.js?v=20"></script></body></html>
