@@ -33,9 +33,10 @@ function timed(chunks,offset,duration){
   let a=Math.max(0,ch.timestamp[0]??0),b=Math.min(duration,ch.timestamp[1]??chunks[i+1]?.timestamp[0]??a+Math.max(.45,parts.join("").length*.18))
   if(a>=duration)continue
   b=Math.min(duration,Math.max(b,a+.06))
-  const unit=(b-a)/parts.join('').length
+  // Coarse ASR priors only. The acoustic pass determines the cuts.
+  const unit=(b-a)/parts.length
   for(const text of parts){
-   const end=a+text.length*unit
+   const end=a+unit
    words.push({text,start:+(offset+a).toFixed(4),end:+(offset+end).toFixed(4)})
    a=end
   }
@@ -61,6 +62,7 @@ self.onmessage=async({data:{samples,lang,quality}})=>{
    const result=await transcribe(block,{language:lang==='ko'?'korean':'english',task:'transcribe',return_timestamps:'word',do_sample:false,num_beams:1,max_new_tokens:224})
    words.push(...timed(result.chunks||[],start/rate,block.length/rate))
   }
-  postMessage({done:true,words})
+  if(quality==='base')postMessage({done:true,words,samples},[samples.buffer])
+  else postMessage({done:true,words})
  }catch(err){console.error(err);postMessage({error:'음성 모델을 실행하지 못했어요. 연결을 확인하고 가벼운 모드로 다시 시도하세요.'})}
 }

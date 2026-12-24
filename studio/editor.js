@@ -233,9 +233,9 @@ function backup(){
  catch{say('이 탭에 임시 저장할 공간이 부족합니다. 탭을 닫지 마세요.')}
 }
 window.addEventListener('pagehide',backup)
-let refineSpeech
+let refineSpeech,lastAlignment
 function clearProject(){
- refineSpeech=null
+ refineSpeech=null;lastAlignment=null
  pause()
  clearResult()
  words=[];clips=[];info=null;speech=null;historyBack=[];historyNext=[];selected=null;manual=false;at=0;end=24*60/bpm
@@ -259,7 +259,7 @@ $('stopjob').onclick=()=>{cancelled=true;abortTask?.()}
 function runJob(script,data,transfer=[],onInk){
  return new Promise((resolve,reject)=>{
   if(cancelled)return reject(Error('작업을 취소했어요.'))
-  const worker=new Worker('./studio/'+script+'.js?v=21',{type:'module'})
+  const worker=new Worker('./studio/'+script+'.js?v=30',{type:'module'})
   function close(){worker.terminate();abortTask=null}
   const fail=msg=>{close();reject(Error(msg))}
   abortTask=()=>fail('작업을 취소했어요.')
@@ -281,9 +281,15 @@ function dims(width,height,max){
  return [width,height].map(n=>Math.max(2,Math.round(n*scale/2)*2))
 }
 function sizePreview(w,h){[cv.width,cv.height]=dims(w,h,960)}
+function showModelSize(){
+ $('model').options[0].textContent='발음 정렬 · '+($('lang').value==='ko'?'436':'175')+'MB'
+}
+$('lang').onchange=showModelSize
+showModelSize()
 $('analyze').onclick=()=>analyzeFile(null)
 async function analyzeFile(saved){
  if(clips.length&&!confirm('다시 분석하면 현재 편집 내용이 사라집니다. 계속할까요?'))return
+ let warning=''
  clearProject();lock(true);cancelled=false;say('내 PC에서 영상 여는 중…')
  try{
  const result=await runJob('local',{action:'decode',file})
@@ -296,41 +302,80 @@ async function analyzeFile(saved){
  result.pcm=null
  if(!saved&&$('model').value!=='manual'){
   say('음성 모델 준비 중 · 첫 실행은 시간이 걸려요.')
-  const r=await runJob('recognize',{lang:$('lang').value,quality:$('model').value,samples},[samples.buffer])
-  refineSpeech=speechTiming(pcm,48000)
-  words=r.words.map((w,i)=>refineSpeech(w,r.words[i+1]))
-  for(let i=1;i<words.length;i++){
-   const prev=words[i-1],cur=words[i]
-   if(prev.end>cur.start){
-    if(prev.end>r.words[i].start&&prev.end<cur.end-.05){
-     words[i]=refineSpeech({...cur,start:prev.end},r.words[i+1])
-    }
-    if(prev.end>words[i].start&&prev.end<words[i].end-.045)words[i].start=prev.end
+  const lang=$('lang').value,quality=$('model').value
+  const r=await runJob('recognize',{lang,quality,samples},[samples.buffer])
+  refineSpeech=speechTiming(speech.getChannelData(0),48000)
+  let acoustic=null
+  if(quality==='base'&&r.words.length){
+   try{
+    acoustic=await runJob('acoustic',{lang,samples:r.samples},[r.samples.buffer])
+   }catch(err){
+    if(cancelled)throw err
+    warning='발음 모델을 열지 못해 간편 분석을 사용했어요. '
    }
   }
+  lastAlignment=acoustic
+  words=refineSpeech(r.words,acoustic)
+  if(warning)words.forEach(w=>w.review=true)
+  words=withJoinedWords(words,lang)
+  $('search').value=''
+  $('sort').value='abc'
  }
  videos.forEach(v=>{v.muted=true;v.currentTime=0})
  if(saved){
   ;({words,clips,selected,style,end,manual,bpm}=JSON.parse(saved.state))
-  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang
+  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;showModelSize()
   $('beat').value=bpm;$('vol').value=saved.volume;gain.gain.value=saved.volume/100;loadBeat();sync()
  }
- $('addword').disabled=false;fit();list();draw();say(saved?'편집 내용을 복구했습니다. 내 글꼴은 다시 불러오세요.':words.length?words.length+'개 추출 완료 · 원하는 어절을 끌어 놓으세요.':'인식한 어절이 없어요. 직접 추가할 수 있어요.')
+ $('addword').disabled=false;fit();list();draw();say(saved?'편집 내용을 복구했습니다. 내 글꼴은 다시 불러오세요.':words.length?warning+words.filter(w=>!w.joined).length+'개 추출 · 확인 필요 '+words.filter(w=>!w.joined&&w.review).length+'개':'인식한 어절이 없어요. 직접 추가할 수 있어요.')
  }catch(e){say(e.message);if(speech&&info){$('addword').disabled=false;list();draw()}}finally{lock(false)}
+}
+// Consecutive spoken words can be returned as a single source range.
+const compactText=s=>s.toLowerCase().normalize('NFC').replace(/[^a-z0-9가-힣]/g,'')
+function withJoinedWords(raw,lang){
+ const result=raw.slice()
+ for(let i=0;i<raw.length;i++){
+  const w=raw[i]
+  if(w.unplaced)continue
+  let text=w.text,review=w.review
+  for(let j=i+1;j<Math.min(i+4,raw.length);j++){
+   const next=raw[j],gap=next.start-raw[j-1].end
+   if(next.unplaced||gap<-.001||gap>.18||/[.!?。]$/.test(text))break
+   review||=next.review
+   text+=(lang==='ko'?'':' ')+next.text
+   result.push({text,start:w.start,end:next.end,review,joined:true})
+  }
+ }
+ return result
 }
 function list(){
  const q=$('search').value.trim().toLowerCase(),root=$('words')
  root.replaceChildren()
- const ids=words.map((_,i)=>i).filter(i=>words[i].text.toLowerCase().includes(q))
+ const key=compactText(q)
+ const ids=words.map((_,i)=>i).filter(i=>{
+  const w=words[i]
+  if($('sort').value==='review'&&!w.review)return false
+  if(w.joined)return !!key&&compactText(w.text)===key
+  return w.text.toLowerCase().includes(q)||!!key&&compactText(w.text).includes(key)
+ })
  const cmp=new Intl.Collator($('lang').value,{sensitivity:'base',numeric:true})
  if($('sort').value==='abc')ids.sort((a,b)=>cmp.compare(words[a].text,words[b].text)||words[a].start-words[b].start)
  else ids.sort((a,b)=>words[a].start-words[b].start)
  $('count').textContent=ids.length
- if(!ids.length)root.innerHTML='<div class="empty">'+icon('wave')+(q?'검색 결과가 없어요.':'분석한 어절이 여기에 표시돼요.<br>원하는 순서로 배치해 보세요.')+'</div>'
+ if(!ids.length)root.innerHTML='<div class="empty">'+icon('wave')+($('sort').value==='review'&&!q?'확인이 필요한 어절이 없어요.':q?'검색 결과가 없어요.':'분석한 어절이 여기에 표시돼요.<br>원하는 순서로 배치해 보세요.')+'</div>'
  for(const i of ids){
  const w=words[i],el=document.createElement('div')
  el.className='word';el.draggable=true;el.title=w.text+' · '+fmt(w.start)+' – '+fmt(w.end)
  el.innerHTML=icon('grip')+'<button title="어절 듣기">'+icon('play')+'</button><span></span><small>'+fmt(w.start)+'</small><button title="재생 위치에 추가">＋</button>'
+ if(w.joined){
+  el.querySelector('small').textContent='이어진 구간'
+  el.title+=' · 붙여 말한 어절을 한 클립으로 사용합니다.'
+ }
+ if(w.review){
+  const badge=el.querySelector('small')
+  badge.textContent=w.unplaced?'위치 불확실':'확인 필요';badge.style.color='#ffd181'
+  el.title+=' · 발음 경계 또는 인식이 불확실해요. 듣고 확인하세요.'
+ }
  el.querySelector('span').textContent=w.text
  el.querySelector('button').onclick=()=>audition(w.start,w.end)
  el.lastElementChild.onclick=()=>insert(i,at,true)
@@ -356,8 +401,9 @@ function changeRange(action){
  if(!(w.start>=0&&w.start<w.end&&w.end<=info.duration+.001))return
  if(action==='auto'){
   refineSpeech??=speechTiming(speech.getChannelData(0),48000)
-  const corrected=refineSpeech(w)
-  $('from').value=corrected.start
+  const corrected=refineSpeech([w],lastAlignment)[0]
+  if(!corrected)return
+  $('from').value=+corrected.start.toFixed(4)
   $('to').value=+corrected.end.toFixed(4)
  }else $('to').value=+Math.min(info.duration,Math.max(w.start+.01,w.end+action)).toFixed(4)
  $('problem').textContent=''
