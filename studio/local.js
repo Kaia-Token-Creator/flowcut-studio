@@ -50,6 +50,14 @@ async function destination(name){
   return {target,file:async()=>new Blob([target.buffer],{type:'video/mp4'})}
  }
 }
+function sourceOffset(c,t){
+ if(!c.knots)return t*c.rate
+ const knots=c.knots
+ let j=1
+ while(j<knots.length-1&&t>knots[j][0])j++
+ const [a,b]=knots[j-1],[d,e]=knots[j]
+ return b+(t-a)*(e-b)/(d-a)
+}
 async function render(track,config){
  const {width,height,clips,pcm,beat,volume,end,light,name}=config
  if(!await track.canDecode())throw Error('이 브라우저에서 영상 코덱을 읽을 수 없습니다. 최신 Chrome 또는 Edge를 사용하세요.')
@@ -114,7 +122,7 @@ async function render(track,config){
   const stop=Math.min(total,Math.ceil(c.stop*fps-1e-7))
   if(stop<=frame)continue
   const ink=c.show?await caption(index):null
-  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+((frame+i)/fps-c.at)*c.rate))
+  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+sourceOffset(c,(frame+i)/fps-c.at)))
   try{
    for await(const result of sink.canvasesAtTimestamps(times)){
     if(!result)throw Error('클립을 읽지 못했습니다. 어절 시작 시간을 확인하세요.')

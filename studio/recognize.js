@@ -28,15 +28,15 @@ function sections(samples){
 function timed(chunks,offset,duration){
  const words=[]
  for(let i=0;i<chunks.length;i++){
-  const ch=chunks[i],parts=ch.text.trim().split(/\s+/).filter(Boolean)
+  const ch=chunks[i],parts=ch.text.normalize('NFC').trim().split(/\s+/).filter(Boolean)
   if(!parts.length)continue
   let a=Math.max(0,ch.timestamp[0]??0),b=Math.min(duration,ch.timestamp[1]??chunks[i+1]?.timestamp[0]??a+Math.max(.45,parts.join("").length*.18))
   if(a>=duration)continue
   b=Math.min(duration,Math.max(b,a+.06))
   // Coarse ASR priors only. The acoustic pass determines the cuts.
-  const unit=(b-a)/parts.length
+  const unit=(b-a)/parts.reduce((n,t)=>n+Array.from(t).length,0)
   for(const text of parts){
-   const end=a+unit
+   const end=a+unit*Array.from(text).length
    words.push({text,start:+(offset+a).toFixed(4),end:+(offset+end).toFixed(4)})
    a=end
   }
@@ -45,7 +45,7 @@ function timed(chunks,offset,duration){
 }
 self.onmessage=async({data:{samples,lang,quality}})=>{
  try{
-  const model=quality==='base'?'Xenova/whisper-base':'Xenova/whisper-tiny'
+  const model=quality==='small'?'Xenova/whisper-small':quality==='base'?'Xenova/whisper-base':'Xenova/whisper-tiny'
   let last=0
   const transcribe=await pipeline('automatic-speech-recognition',model,{
    dtype:'q8',device:'wasm',progress_callback:p=>{
@@ -57,12 +57,20 @@ self.onmessage=async({data:{samples,lang,quality}})=>{
   const words=[],blocks=sections(samples)
   for(const [i,[start,end]] of blocks.entries()){
    progress('이 PC에서 음성 분석 중 · '+(i+1)+' / '+blocks.length)
-   const block=samples.subarray(start,end)
+   const block=samples.slice(start,end)
+   // Remove DC and lift quiet passages on the ASR copy only.
+   let mean=0,peak=0
+   for(const v of block)mean+=v
+   mean/=block.length
+   for(const v of block)peak=Math.max(peak,Math.abs(v-mean))
+   if(peak<.003)continue
+   const scale=Math.min(6,.92/peak)
+   for(let j=0;j<block.length;j++)block[j]=(block[j]-mean)*scale
    if(!block.some(x=>Math.abs(x)>.003))continue
    const result=await transcribe(block,{language:lang==='ko'?'korean':'english',task:'transcribe',return_timestamps:'word',do_sample:false,num_beams:1,max_new_tokens:224})
    words.push(...timed(result.chunks||[],start/rate,block.length/rate))
   }
-  if(quality==='base')postMessage({done:true,words,samples},[samples.buffer])
+  if(quality!=='tiny')postMessage({done:true,words,samples},[samples.buffer])
   else postMessage({done:true,words})
  }catch(err){console.error(err);postMessage({error:'음성 모델을 실행하지 못했어요. 연결을 확인하고 가벼운 모드로 다시 시도하세요.'})}
 }

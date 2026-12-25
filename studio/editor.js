@@ -162,7 +162,7 @@ function preview(){
  if(c!==lastClip||!playing)paint(cv,c)
  if(!info||!clips.length){paint(cv,null);return}
  const prev=c?null:clips.findLast(k=>finish(k)<=at)
- const t=c?word(c).start+(at-c.at)*speed(c):prev?Math.max(word(prev).start,word(prev).end-1/30):word(clips[0]).start
+ const t=c?word(c).start+Rap.sourceTime(c.knots,at-c.at,speed(c)):prev?Math.max(word(prev).start,word(prev).end-1/30):word(clips[0]).start
  if(c!==lastClip||!playing){
  const old=videos[front],next=videos[1-front]
  old.pause()
@@ -196,7 +196,8 @@ function voiceTrack(){
   if(c.at>=end)break
   const w=word(c),offset=Math.round(c.at*48000)
   const raw=x.subarray(Math.round(w.start*48000),Math.round(w.end*48000))
-  const y=speed(c)===1?raw:Rap.stretch(raw,speed(c))
+  const y=c.accent?Rap.level(Rap.stretch(raw,speed(c),c.knots),c.accent)
+    :speed(c)===1?raw:Rap.stretch(raw,speed(c))
   const n=Math.min(y.length,data.length-offset)
   for(let i=0;i<n;i++)data[offset+i]=y[i]*Math.min(1,i/144,(n-i)/144)
  }
@@ -244,9 +245,9 @@ function backup(){
  catch{say('이 탭에 임시 저장할 공간이 부족합니다. 탭을 닫지 마세요.')}
 }
 window.addEventListener('pagehide',backup)
-let refineSpeech,lastAlignment,analysisKey
+let refineSpeech,lastAlignment
 function clearProject(){
- analysisKey=null;refineSpeech=null;lastAlignment=null
+ refineSpeech=null;lastAlignment=null
  pause()
  clearResult()
  words=[];clips=[];info=null;speech=null;historyBack=[];historyNext=[];selected=null;manual=false;at=0;end=24*60/bpm
@@ -270,7 +271,7 @@ $('stopjob').onclick=()=>{cancelled=true;abortTask?.()}
 function runJob(script,data,transfer=[],onInk){
  return new Promise((resolve,reject)=>{
   if(cancelled)return reject(Error('작업을 취소했어요.'))
-  const worker=new Worker('./studio/'+script+'.js?v=31',{type:'module'})
+  const worker=new Worker('./studio/'+script+'.js?v=32',{type:'module'})
   function close(){worker.terminate();abortTask=null}
   const fail=msg=>{close();reject(Error(msg))}
   abortTask=()=>fail('작업을 취소했어요.')
@@ -293,16 +294,21 @@ function dims(width,height,max){
 }
 function sizePreview(w,h){[cv.width,cv.height]=dims(w,h,960)}
 function showModelSize(){
+ const small=$('model').options[1]
+ small.textContent='정밀 인식 · 약 '+($('lang').value==='ko'?'610':'350')+'MB'
  $('model').options[0].textContent='발음 정렬 · '+($('lang').value==='ko'?'436':'175')+'MB'
 }
-$('lang').onchange=showModelSize
+function sourceChanged(){
+ showModelSize()
+ if(words.length)say('자동생성은 현재 자막을 유지합니다. 새 모델로 분석하려면 수동편집을 누르세요.')
+}
+$('lang').onchange=$('model').onchange=sourceChanged
 showModelSize()
 $('analyze').onclick=()=>analyzeFile(null)
-const modelKey=()=>[$('lang').value,$('model').value].join('/')
 $('auto').onclick=async()=>{
  if(busy||!file)return
- if(!words.length||analysisKey!==modelKey()){
-  if($('model').value==='manual')return say('자동생성은 발음 정렬 또는 가볍게 모드를 선택하세요.')
+ if(!words.length){
+  if($('model').value==='manual')return say('자동생성은 음성 인식 모드를 선택하세요.')
   return analyzeFile(null,true)
  }
  pause();lock(true);cancelled=false
@@ -312,16 +318,20 @@ async function generate(warning=''){
  say('반주와 목소리 강세를 맞추는 중…')
  const buf=await loadBeat()
  if(cancelled)throw Error('작업을 취소했어요.')
- const plan=Rap.arrange(words,speech.getChannelData(0),buf,bpm)
+ // Reuse per-occurrence caption corrections and styling, even from v3.1 drafts.
+ const prior=new Map()
+ for(const c of clips)if(!prior.has(c.w)||c.text!=null)prior.set(c.w,c)
+ const corrected=words.map((w,i)=>({...w,text:prior.get(i)?.text??w.text}))
+ const plan=Rap.arrange(corrected,speech.getChannelData(0),buf,bpm)
  remember()
- clips=plan.clips.map(c=>({...c,id:++seq,style:{...style}}))
+ clips=plan.clips.map(c=>({...c,id:++seq,text:prior.get(c.w)?.text,style:{...(prior.get(c.w)?.style||style)}}))
  end=plan.end;manual=false;selected=null;at=0
  $('scroll').scrollLeft=0;sync();draw()
  const check=clips.filter(c=>word(c).review).length
  say(warning+clips.length+'어절 · '+bpm+' BPM · 재생으로 확인'+(check?' · 확인 필요 '+check+'개':''))
 }
 async function analyzeFile(saved,auto=false){
- if(clips.length&&!confirm('다시 분석하면 현재 편집 내용이 사라집니다. 계속할까요?'))return
+ if((clips.length||words.length)&&!confirm('새로 분석하면 수정한 자막과 배치가 초기화됩니다. 기존 자막으로 다시 배치하려면 취소 후 자동생성을 누르세요. 계속할까요?'))return
  let warning=''
  clearProject();lock(true);cancelled=false;say('내 PC에서 영상 여는 중…')
  try{
@@ -336,10 +346,18 @@ async function analyzeFile(saved,auto=false){
  if(!saved&&$('model').value!=='manual'){
   say('음성 모델 준비 중 · 첫 실행은 시간이 걸려요.')
   const lang=$('lang').value,quality=$('model').value
-  const r=await runJob('recognize',{lang,quality,samples},[samples.buffer])
+  let r
+  // Keep a fallback copy only when requesting the larger model.
+  try{r=await runJob('recognize',{lang,quality,samples},quality==='small'?[]:[samples.buffer])}
+  catch(err){
+   if(cancelled||quality!=='small')throw err
+   warning='정밀 인식 실패 · 기본 모델 사용. '
+   say(warning)
+   r=await runJob('recognize',{lang,quality:'base',samples},[samples.buffer])
+  }
   refineSpeech=speechTiming(speech.getChannelData(0),48000)
   let acoustic=null
-  if(quality==='base'&&r.words.length){
+  if(quality!=='tiny'&&r.words.length){
    try{
     acoustic=await runJob('acoustic',{lang,samples:r.samples},[r.samples.buffer])
    }catch(err){
@@ -349,16 +367,15 @@ async function analyzeFile(saved,auto=false){
   }
   lastAlignment=acoustic
   words=refineSpeech(r.words,acoustic)
-  if(warning)words.forEach(w=>w.review=true)
+  if(!acoustic&&quality!=='tiny')words.forEach(w=>w.review=true)
   words=withJoinedWords(words,lang)
   $('search').value=''
   $('sort').value='abc'
  }
- analysisKey=modelKey()
  videos.forEach(v=>{v.muted=true;v.currentTime=0})
  if(saved){
   ;({words,clips,selected,style,end,manual,bpm}=JSON.parse(saved.state))
-  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;if(saved.model)$('model').value=saved.model;analysisKey=modelKey();showModelSize()
+  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;if(saved.model)$('model').value=saved.model;showModelSize()
   $('beat').value=bpm;$('vol').value=saved.volume;gain.gain.value=saved.volume/100;loadBeat();sync()
  }
  $('addword').disabled=false;fit();list();draw()
@@ -384,7 +401,36 @@ function withJoinedWords(raw,lang){
  }
  return result
 }
+function replacementPreview(){
+ const find=$('findText').value.trim(),to=$('newText').value.trim()
+ const count=find?words.filter(w=>!w.joined&&w.text.includes(find)).length:0
+ const used=find?clips.filter(c=>textOf(c).includes(find)).length:0
+ $('matchCount').textContent='보관함 '+count+'어절 · 타임라인 '+used+'개'
+ $('confirmReplace').disabled=!(count||used)||!to||find===to
+}
+$('replaceText').onclick=()=>{
+ pause()
+ $('findText').value=$('search').value.trim()
+ $('newText').value=''
+ replacementPreview()
+ $('replaceDialog').showModal()
+}
+$('findText').oninput=$('newText').oninput=replacementPreview
+$('cancelReplace').onclick=()=>$('replaceDialog').close()
+$('replaceDialog').querySelector('form').onsubmit=e=>{
+ e.preventDefault()
+ if($('confirmReplace').disabled)return
+ const find=$('findText').value.trim(),to=$('newText').value.trim()
+ const replace=t=>t.replaceAll(find,()=>to)
+ remember()
+ for(const c of clips)if(c.text!=null)c.text=replace(c.text)
+ for(const w of words)w.text=replace(w.text)
+ $('search').value=''
+ $('replaceDialog').close()
+ list();sync();draw();say('자막을 교정했어요. Ctrl+Z로 되돌릴 수 있어요.')
+}
 function list(){
+ $('replaceText').disabled=!words.length
  const q=$('search').value.trim().toLowerCase(),root=$('words')
  root.replaceChildren()
  const key=compactText(q)
@@ -454,7 +500,14 @@ $('edit').querySelector('form').onsubmit=e=>{
  const w={text:$('wordtext').value.trim(),start:+$('from').value,end:+$('to').value}
  if(!w.text||w.end<=w.start||w.end>info.duration+.001)return $('problem').textContent='어절과 시간을 확인하세요. 영상 길이 '+info.duration.toFixed(3)+'초'
  if(clips.some((c,i)=>c.w===editing&&c.at+(w.end-w.start)/speed(c)>(clips[i+1]?.at??300)+.00001))return $('problem').textContent='다음 클립과 겹칩니다. 먼저 간격을 늘려주세요.'
- remember();if(words[editing]?.joined)w.joined=true;words[editing<0?words.length:editing]=w;$('edit').close();list();sync();extend();draw()
+ remember()
+ const old=words[editing]
+ if(old?.joined)w.joined=true
+ for(const c of clips)if(c.w===editing){
+  if(w.text!==old.text)delete c.text
+  if(w.start!==old.start||w.end!==old.end)delete c.knots
+ }
+ words[editing<0?words.length:editing]=w;$('edit').close();list();sync();extend();draw()
 }
 const px=()=>+$('zoom').value*bpm/60
 const pos=e=>clamp((e.clientX-$('rail').getBoundingClientRect().left)/px(),0,300)
@@ -577,7 +630,7 @@ $('cut').onclick=()=>trim(at);$('end').onchange=()=>trim(+$('end').value)
 $('zoom').oninput=()=>{draw(false);wave();$('scroll').scrollLeft=Math.max(0,at*px()-$('scroll').clientWidth/2)}
 $('beat').onchange=()=>{remember();bpm=+$('beat').value;if(!manual&&!clips.length)end=24*60/bpm;draw();loadBeat();if(clips.length)say('반주 변경 · 자동생성을 누르면 새 박자에 맞춰 다시 배치합니다.')}
 document.addEventListener('keydown',e=>{
- if(busy||$('edit').open||$('result').open||e.target.matches('input,select,textarea'))return
+ if(busy||$('replaceDialog').open||$('edit').open||$('result').open||e.target.matches('input,select,textarea'))return
  if(e.code==='Space'){e.preventDefault();play()}
  if(e.key==='Delete'||e.key==='Backspace')$('delete').click()
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
@@ -616,7 +669,7 @@ $('export').onclick=async()=>{
  const light=$('quality').value==='eco'
  const [width,height]=dims(info.width,info.height,light?1280:1920)
  const items=clips.filter(c=>c.at<end)
- const layout=items.map(c=>({at:c.at,rate:speed(c),start:word(c).start,stop:Math.min(end,finish(c)),show:c.style.show&&!!textOf(c)}))
+ const layout=items.map(c=>({at:c.at,knots:c.knots,rate:speed(c),start:word(c).start,stop:Math.min(end,finish(c)),show:c.style.show&&!!textOf(c)}))
  const buf=await loadBeat()
  const beat=[0,1].map(i=>buf.getChannelData(Math.min(i,buf.numberOfChannels-1)).slice())
  const pcm=voiceTrack()

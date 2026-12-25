@@ -44,3 +44,21 @@ for(const rate of [1,1.06,1.13,1.21,1.30]){
  const crossings=out.reduce((n,y,i)=>n+(y>0&&out[i-1]<=0),0)
  assert(Math.abs(crossings*sr/out.length-200)<4)
 }
+// Multiple vowels must keep time order and both endpoints through a warp.
+const vowels=new Float32Array(sr)
+for(const t of [.11,.315,.54,.87])vowels.fill(.65,t*sr,(t+.045)*sr)
+const beat=new Float32Array(2*sr)
+for(let i=0;i<16;i++)beat.fill(i%4?.6:1,i*6000,i*6000+900)
+const plan=Rap.arrange([{start:0,end:1,text:'테스트용'}],vowels,{duration:2,getChannelData:()=>beat},120)
+const {knots,rate,accent}=plan.clips[0]
+assert(knots.length>=5)
+assert.equal(Rap.sourceTime(knots,0,rate),0)
+assert.equal(Rap.sourceTime(knots,1/rate,rate),1)
+for(let i=1;i<knots.length;i++){
+ const [a,b]=knots[i-1],[c,d]=knots[i]
+ const localRate=(d-b)/(c-a)
+ assert(localRate>=.889&&localRate<=1.621)
+}
+const rendered=Rap.level(Rap.stretch(vowels,rate,knots),accent)
+assert(rendered.every(Number.isFinite)&&rendered.some(x=>x>.05))
+assert.equal(rendered.length,Math.round(sr/rate))
