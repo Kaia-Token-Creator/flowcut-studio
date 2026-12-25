@@ -21,7 +21,7 @@ const say=t=>$('message').textContent=t,clamp=(x,l,h)=>Math.max(l,Math.min(h,x))
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(v=>String(v).padStart(2,'0')).join(':')+'.'+String(Math.floor(t*100+1e-6)%100).padStart(2,'0')
 const defaults={font:'sans-serif',bold:true,italic:false,underline:false,size:11,x:50,y:78,color:'#ffffff',stroke:'#08080a',width:6,bg:'#101116',opacity:0,shadow:'#000000',blur:8,depth:5,angle:0,spacing:0,radius:14,show:true,gradient:false,second:'#ff4177'}
 let style={...defaults},words=[],clips=[],selected=null,seq=0,file=null,url='',info=null,at=0,end=16,bpm=90,manual=false,busy=false
-const videos=[...document.querySelectorAll('video')],cv=$('caption'),active=()=>clips.find(c=>c.id===selected),word=c=>words[c.w],lengthOf=c=>word(c).end-word(c).start,finish=c=>c.at+lengthOf(c),textOf=c=>c.text??word(c).text
+const videos=[...document.querySelectorAll('video')],cv=$('caption'),active=()=>clips.find(c=>c.id===selected),word=c=>words[c.w],speed=c=>c.rate||1,lengthOf=c=>(word(c).end-word(c).start)/speed(c),finish=c=>c.at+lengthOf(c),textOf=c=>c.text??word(c).text
 let historyBack=[],historyNext=[]
 function snapshot(){return JSON.stringify({words,clips,selected,style,end,manual,bpm})}
 function changed(){planBackup();$('showResult').hidden=true;$('download').hidden=true;$('export').hidden=false;$('export').disabled=!clips.length||busy}
@@ -162,14 +162,14 @@ function preview(){
  if(c!==lastClip||!playing)paint(cv,c)
  if(!info||!clips.length){paint(cv,null);return}
  const prev=c?null:clips.findLast(k=>finish(k)<=at)
- const t=c?word(c).start+(at-c.at):prev?Math.max(word(prev).start,word(prev).end-1/30):word(clips[0]).start
+ const t=c?word(c).start+(at-c.at)*speed(c):prev?Math.max(word(prev).start,word(prev).end-1/30):word(clips[0]).start
  if(c!==lastClip||!playing){
  const old=videos[front],next=videos[1-front]
  old.pause()
  if(Math.abs(next.currentTime-t)<Math.abs(old.currentTime-t)){old.hidden=true;front=1-front;next.hidden=false}
  const vid=videos[front]
  if(Math.abs(vid.currentTime-t)>.008)vid.currentTime=t
- if(c&&playing){vid.muted=true;vid.play().catch(()=>{})}
+ if(c&&playing){vid.muted=true;vid.playbackRate=speed(c);vid.play().catch(()=>{})}
  const upcoming=clips.find(k=>k.at>at)
  if(upcoming)videos[1-front].currentTime=word(upcoming).start
  lastClip=c
@@ -189,21 +189,32 @@ function tick(){
  at=Math.min(end,Math.max(at,ac.currentTime-startTime));preview()
  if(at>=end)pause();else raf=requestAnimationFrame(tick)
 }
+// Use the same rendered 48 kHz voice track for playback and encoding.
+function voiceTrack(){
+ const data=new Float32Array(Math.ceil(end*48000)),x=speech.getChannelData(0)
+ for(const c of clips){
+  if(c.at>=end)break
+  const w=word(c),offset=Math.round(c.at*48000)
+  const raw=x.subarray(Math.round(w.start*48000),Math.round(w.end*48000))
+  const y=speed(c)===1?raw:Rap.stretch(raw,speed(c))
+  const n=Math.min(y.length,data.length-offset)
+  for(let i=0;i<n;i++)data[offset+i]=y[i]*Math.min(1,i/144,(n-i)/144)
+ }
+ return data
+}
 async function play(){
  if(playing||videos.some(v=>!v.paused)){pause();focusAt();preview();return}
  pause()
- if(!clips.length&&file){videos[front].muted=false;videos[front].play().catch(()=>say('먼저 영상 분석을 눌러주세요.'));$('play').innerHTML=icon('pause');return}
+ if(!clips.length&&file){videos[front].playbackRate=1;videos[front].muted=false;videos[front].play().catch(()=>say('먼저 편집 방식을 선택하세요.'));$('play').innerHTML=icon('pause');return}
  await ac.resume()
  let buf=await loadBeat()
  if(at>=end-.005)at=0
  videos.forEach(v=>v.muted=true)
+ const data=voiceTrack(),voice=ac.createBuffer(1,data.length,48000)
+ voice.copyToChannel(data,0)
  startTime=ac.currentTime+.06-at
  const music=source(buf,gain);music.loop=true;music.start(startTime+at,at%buf.duration,end-at);nodes.push(music)
- for(const c of clips){
- const from=Math.max(at,c.at),to=Math.min(end,finish(c))
- if(to<=from)continue
- const s=source(speech);s.start(startTime+from,word(c).start+from-c.at,to-from);nodes.push(s)
- }
+ const s=source(voice);s.start(startTime+at,at,end-at);nodes.push(s)
  playing=true;lastClip=undefined;$('play').innerHTML=icon('pause')
  const begin=()=>{if(!playing)return;if(ac.currentTime<startTime+at){raf=requestAnimationFrame(begin);return}tick()}
  begin()
@@ -215,7 +226,7 @@ async function audition(a,b){
  pause();await ac.resume();const n=source(speech);n.start(0,a,b-a);nodes.push(n)
 }
 function lock(on){
- busy=on;$('stopjob').hidden=!on;$('model').disabled=$('quality').disabled=on;$('analyze').disabled=on||!file;$('file').disabled=on;$('lang').disabled=on
+ busy=on;$('stopjob').hidden=!on;$('model').disabled=$('quality').disabled=on;$('auto').disabled=$('analyze').disabled=on||!file;$('file').disabled=on;$('lang').disabled=on
  document.querySelectorAll('.styles,.library,.timeline,.controls').forEach(el=>el.inert=on)
  $('export').disabled=on||!clips.length
 }
@@ -229,13 +240,13 @@ let backupTimer
 function planBackup(){clearTimeout(backupTimer);backupTimer=setTimeout(backup,330)}
 function backup(){
  if(!file||!info||!speech)return
- try{sessionStorage.setItem(draftId(file),JSON.stringify({state:snapshot(),volume:$('vol').value,lang:$('lang').value}))}
+ try{sessionStorage.setItem(draftId(file),JSON.stringify({state:snapshot(),volume:$('vol').value,lang:$('lang').value,model:$('model').value}))}
  catch{say('이 탭에 임시 저장할 공간이 부족합니다. 탭을 닫지 마세요.')}
 }
 window.addEventListener('pagehide',backup)
-let refineSpeech,lastAlignment
+let refineSpeech,lastAlignment,analysisKey
 function clearProject(){
- refineSpeech=null;lastAlignment=null
+ analysisKey=null;refineSpeech=null;lastAlignment=null
  pause()
  clearResult()
  words=[];clips=[];info=null;speech=null;historyBack=[];historyNext=[];selected=null;manual=false;at=0;end=24*60/bpm
@@ -246,7 +257,7 @@ function pick(f){
 
  if(clips.length&&!confirm('현재 편집 내용을 지우고 새 영상을 여시겠어요?'))return
  clearProject();file=f;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f)
- $('filename').textContent=f.name;$('analyze').disabled=false;setSource(url);say('언어를 선택하고 영상 분석을 눌러주세요.')
+ $('filename').textContent=f.name;$('auto').disabled=$('analyze').disabled=false;setSource(url);say('언어를 선택하고 수동편집 또는 자동생성을 누르세요.')
  let saved
  try{saved=JSON.parse(sessionStorage.getItem(draftId(f)))}catch{}
  if(saved&&confirm('이 탭에 남은 편집 내용을 복구할까요? 선택한 원본으로 PC에서 복구합니다.'))analyzeFile(saved)
@@ -259,7 +270,7 @@ $('stopjob').onclick=()=>{cancelled=true;abortTask?.()}
 function runJob(script,data,transfer=[],onInk){
  return new Promise((resolve,reject)=>{
   if(cancelled)return reject(Error('작업을 취소했어요.'))
-  const worker=new Worker('./studio/'+script+'.js?v=30',{type:'module'})
+  const worker=new Worker('./studio/'+script+'.js?v=31',{type:'module'})
   function close(){worker.terminate();abortTask=null}
   const fail=msg=>{close();reject(Error(msg))}
   abortTask=()=>fail('작업을 취소했어요.')
@@ -287,7 +298,29 @@ function showModelSize(){
 $('lang').onchange=showModelSize
 showModelSize()
 $('analyze').onclick=()=>analyzeFile(null)
-async function analyzeFile(saved){
+const modelKey=()=>[$('lang').value,$('model').value].join('/')
+$('auto').onclick=async()=>{
+ if(busy||!file)return
+ if(!words.length||analysisKey!==modelKey()){
+  if($('model').value==='manual')return say('자동생성은 발음 정렬 또는 가볍게 모드를 선택하세요.')
+  return analyzeFile(null,true)
+ }
+ pause();lock(true);cancelled=false
+ try{await generate()}catch(e){say(e.message)}finally{lock(false)}
+}
+async function generate(warning=''){
+ say('반주와 목소리 강세를 맞추는 중…')
+ const buf=await loadBeat()
+ if(cancelled)throw Error('작업을 취소했어요.')
+ const plan=Rap.arrange(words,speech.getChannelData(0),buf,bpm)
+ remember()
+ clips=plan.clips.map(c=>({...c,id:++seq,style:{...style}}))
+ end=plan.end;manual=false;selected=null;at=0
+ $('scroll').scrollLeft=0;sync();draw()
+ const check=clips.filter(c=>word(c).review).length
+ say(warning+clips.length+'어절 · '+bpm+' BPM · 재생으로 확인'+(check?' · 확인 필요 '+check+'개':''))
+}
+async function analyzeFile(saved,auto=false){
  if(clips.length&&!confirm('다시 분석하면 현재 편집 내용이 사라집니다. 계속할까요?'))return
  let warning=''
  clearProject();lock(true);cancelled=false;say('내 PC에서 영상 여는 중…')
@@ -321,13 +354,16 @@ async function analyzeFile(saved){
   $('search').value=''
   $('sort').value='abc'
  }
+ analysisKey=modelKey()
  videos.forEach(v=>{v.muted=true;v.currentTime=0})
  if(saved){
   ;({words,clips,selected,style,end,manual,bpm}=JSON.parse(saved.state))
-  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;showModelSize()
+  seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;if(saved.model)$('model').value=saved.model;analysisKey=modelKey();showModelSize()
   $('beat').value=bpm;$('vol').value=saved.volume;gain.gain.value=saved.volume/100;loadBeat();sync()
  }
- $('addword').disabled=false;fit();list();draw();say(saved?'편집 내용을 복구했습니다. 내 글꼴은 다시 불러오세요.':words.length?warning+words.filter(w=>!w.joined).length+'개 추출 · 확인 필요 '+words.filter(w=>!w.joined&&w.review).length+'개':'인식한 어절이 없어요. 직접 추가할 수 있어요.')
+ $('addword').disabled=false;fit();list();draw()
+ if(auto)return await generate(warning)
+ say(saved?'편집 내용을 복구했습니다. 내 글꼴은 다시 불러오세요.':words.length?warning+words.filter(w=>!w.joined).length+'개 추출 · 확인 필요 '+words.filter(w=>!w.joined&&w.review).length+'개':'인식한 어절이 없어요. 직접 추가할 수 있어요.')
  }catch(e){say(e.message);if(speech&&info){$('addword').disabled=false;list();draw()}}finally{lock(false)}
 }
 // Consecutive spoken words can be returned as a single source range.
@@ -417,8 +453,8 @@ $('edit').querySelector('form').onsubmit=e=>{
  e.preventDefault()
  const w={text:$('wordtext').value.trim(),start:+$('from').value,end:+$('to').value}
  if(!w.text||w.end<=w.start||w.end>info.duration+.001)return $('problem').textContent='어절과 시간을 확인하세요. 영상 길이 '+info.duration.toFixed(3)+'초'
- if(clips.some((c,i)=>c.w===editing&&c.at+w.end-w.start>(clips[i+1]?.at??300)+.00001))return $('problem').textContent='다음 클립과 겹칩니다. 먼저 간격을 늘려주세요.'
- remember();words[editing<0?words.length:editing]=w;$('edit').close();list();sync();extend();draw()
+ if(clips.some((c,i)=>c.w===editing&&c.at+(w.end-w.start)/speed(c)>(clips[i+1]?.at??300)+.00001))return $('problem').textContent='다음 클립과 겹칩니다. 먼저 간격을 늘려주세요.'
+ remember();if(words[editing]?.joined)w.joined=true;words[editing<0?words.length:editing]=w;$('edit').close();list();sync();extend();draw()
 }
 const px=()=>+$('zoom').value*bpm/60
 const pos=e=>clamp((e.clientX-$('rail').getBoundingClientRect().left)/px(),0,300)
@@ -449,12 +485,12 @@ function draw(dirty=true){
  for(const c of clips){
  const el=document.createElement('div'),width=lengthOf(c)*px()
  el.className='clip'+(c.id===selected?' selected':'');el.style.left=c.at*px()+'px';el.style.width=width+'px'
- el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))
+ el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+(c.rate?' · '+c.rate+'×':'')
  let chart=charts.get(c)
  const cacheKey=word(c).start+'-'+word(c).end+'-'+Math.ceil(width)
  if(!chart||chart.dataset.key!==cacheKey){
   chart=document.createElement('canvas');chart.width=Math.min(2400,Math.ceil(width));chart.height=24
-  waveform(chart,speech,word(c).start,lengthOf(c),'#c3fa62')
+  waveform(chart,speech,word(c).start,word(c).end-word(c).start,'#c3fa62')
   chart.dataset.key=cacheKey;charts.set(c,chart)
  }
  el.append(chart)
@@ -488,7 +524,7 @@ function select(c){
  sync();draw(false)
 }
 function fits(w,t,except){
- const b=t+words[w].end-words[w].start
+ const b=t+(words[w].end-words[w].start)/speed(clips.find(c=>c.id===except)||{})
  return b<=300.000001&&!clips.some(c=>c.id!==except&&t<finish(c)-1e-6&&b>c.at+1e-6)
 }
 function insert(w,t,advance=false,copy=null){
@@ -539,7 +575,7 @@ function trim(t){
 }
 $('cut').onclick=()=>trim(at);$('end').onchange=()=>trim(+$('end').value)
 $('zoom').oninput=()=>{draw(false);wave();$('scroll').scrollLeft=Math.max(0,at*px()-$('scroll').clientWidth/2)}
-$('beat').onchange=()=>{remember();bpm=+$('beat').value;if(!manual&&!clips.length)end=24*60/bpm;draw();loadBeat();if(clips.length)say('반주와 눈금만 변경했어요. 클립 시작 시간은 유지됩니다.')}
+$('beat').onchange=()=>{remember();bpm=+$('beat').value;if(!manual&&!clips.length)end=24*60/bpm;draw();loadBeat();if(clips.length)say('반주 변경 · 자동생성을 누르면 새 박자에 맞춰 다시 배치합니다.')}
 document.addEventListener('keydown',e=>{
  if(busy||$('edit').open||$('result').open||e.target.matches('input,select,textarea'))return
  if(e.code==='Space'){e.preventDefault();play()}
@@ -580,10 +616,10 @@ $('export').onclick=async()=>{
  const light=$('quality').value==='eco'
  const [width,height]=dims(info.width,info.height,light?1280:1920)
  const items=clips.filter(c=>c.at<end)
- const layout=items.map(c=>({at:c.at,start:word(c).start,stop:Math.min(end,finish(c)),show:c.style.show&&!!textOf(c)}))
+ const layout=items.map(c=>({at:c.at,rate:speed(c),start:word(c).start,stop:Math.min(end,finish(c)),show:c.style.show&&!!textOf(c)}))
  const buf=await loadBeat()
  const beat=[0,1].map(i=>buf.getChannelData(Math.min(i,buf.numberOfChannels-1)).slice())
- const pcm=speech.getChannelData(0).slice()
+ const pcm=voiceTrack()
  temporary='flowcut-'+crypto.randomUUID()+'.mp4'
  const canvas=document.createElement('canvas')
  canvas.width=width;canvas.height=height

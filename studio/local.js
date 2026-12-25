@@ -75,7 +75,7 @@ async function render(track,config){
  output.addVideoTrack(video,{frameRate:fps})
  output.addAudioTrack(audio)
  await output.start()
- let frame=0,offset=0,ci=0,reported=-1
+ let frame=0,offset=0,reported=-1
  const total=Math.ceil(end*fps-1e-7),last=Math.round(end*SR)
  async function writeFrame(){
   const timestamp=frame/fps
@@ -84,10 +84,7 @@ async function render(track,config){
   const limit=Math.min(last,Math.round(frame*SR/fps))
   const data=new Float32Array((limit-offset)*2)
   for(let n=offset;n<limit;n++){
-   const t=n/SR
-   while(ci<clips.length&&clips[ci].stop<=t)ci++
-   const c=clips[ci]
-   const voice=c&&t>=c.at?(pcm[Math.round((c.start+t-c.at)*SR)]||0)*Math.min(1,(t-c.at)*330,(c.stop-t)*330):0
+   const voice=pcm[n]||0
    const idx=n%beat[0].length
    for(let k=0;k<2;k++){
     const v=voice+beat[k][idx]*volume
@@ -117,7 +114,7 @@ async function render(track,config){
   const stop=Math.min(total,Math.ceil(c.stop*fps-1e-7))
   if(stop<=frame)continue
   const ink=c.show?await caption(index):null
-  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+(frame+i)/fps-c.at))
+  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+((frame+i)/fps-c.at)*c.rate))
   try{
    for await(const result of sink.canvasesAtTimestamps(times)){
     if(!result)throw Error('클립을 읽지 못했습니다. 어절 시작 시간을 확인하세요.')
