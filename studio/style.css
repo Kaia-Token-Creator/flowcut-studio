@@ -86,3 +86,12 @@ header #saveProject{color:var(--green)}
 @media(max-width:1100px){#filename,header .divider,header .badge{display:none}}
 @media(max-width:880px){header{height:auto;min-height:60px;padding-block:8px;flex-wrap:wrap}header #openProject,header #saveProject{padding:5px 7px}}
 @media(max-width:580px){header #openProject svg,header #saveProject svg{display:none}}
+
+.clip{padding-inline:0;text-indent:6px}
+.clip .speed-edge{position:absolute;top:0;bottom:0;width:min(9px,25%);cursor:ew-resize;touch-action:none;display:grid;place-items:center;background:#0002;opacity:0}
+.clip .speed-edge.left{left:0}
+.clip .speed-edge.right{right:0}
+.clip .speed-edge:after{content:"";height:24px;width:2px;background:currentColor;border-radius:2px}
+.clip:hover .speed-edge,.clip.selected .speed-edge,.clip.stretching .speed-edge{opacity:.95}
+.clip .speed-edge:hover{background:#fff3}
+.clip.stretching{z-index:3;cursor:ew-resize;outline:1px solid var(--green);opacity:1}

@@ -37,7 +37,7 @@ for(const bpm of [90,100,120]){
 }
 // A 200 Hz calibration tone should retain pitch through time compression.
 const tone=Float32Array.from({length:sr},(_,i)=>Math.sin(i*2*Math.PI*200/sr))
-for(const rate of [1,1.06,1.13,1.21,1.30]){
+for(const rate of [.5,.75,1,1.06,1.13,1.21,1.30,2,3]){
  const out=Rap.stretch(tone,rate)
  assert.equal(out.length,Math.round(sr/rate))
  assert(out.every(Number.isFinite))

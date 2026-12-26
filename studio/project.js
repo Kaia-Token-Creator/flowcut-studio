@@ -25,7 +25,7 @@ const ProjectFile=(()=>{
    requireValid(Number.isSafeInteger(c.id)&&c.id>0&&c.id<1e12&&!ids.has(c.id)&&Number.isInteger(c.w)&&words[c.w])
    ids.add(c.id)
    const w=words[c.w],rate=c.rate??1
-   requireValid(range(rate,1,2)&&range(c.at,0,300)&&(w.end-w.start)/rate+c.at<=300.0001)
+   requireValid(range(rate,.5,3)&&range(c.at,0,300)&&(w.end-w.start)/rate+c.at<=300.0001)
    requireValid((c.text==null||str(c.text))&&(c.accent==null||range(c.accent,.1,3)))
    checkStyle(c.style)
    if(c.knots!=null){

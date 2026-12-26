@@ -269,7 +269,7 @@ function focusAt(){
  selected=c.id;style={...c.style};sync()
  document.querySelectorAll('.clip').forEach((el,i)=>el.classList.toggle('selected',clips[i].id===selected))
  $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=false
- $('hint').textContent=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))
+ $('hint').textContent=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+' · '+rateLabel(speed(c))
 }
 function seek(t){pause();at=clamp(t,0,end);preview()}
 function tick(){
@@ -701,6 +701,51 @@ function snap(t,free=false){
  return clamp(step?Math.round(t/step)*step:t,0,300)
 }
 function extend(){if(!manual)end=Math.min(300,Math.max(end,...clips.map(finish)))}
+const rateLabel=rate=>Number(rate.toFixed(3))+'×'
+function stretchGeometry(c,side,boundary){
+ const left=side==='left',fixed=left?finish(c):c.at
+ const raw=word(c).end-word(c).start
+ const available=left?fixed:300-fixed
+ const duration=clamp(left?fixed-boundary:boundary-fixed,raw/3,Math.min(raw*2,available))
+ const rate=clamp(raw/duration,.5,3)
+ return {at:left?Math.max(0,fixed-raw/rate):fixed,rate}
+}
+function applyStretch(c,change){
+ // Scale the output coordinates only. Keep every source vowel anchor intact.
+ if(c.knots)c.knots=c.knots.map(([t,x])=>[t*speed(c)/change.rate,x])
+ Object.assign(c,change)
+}
+function dragEdge(e,el,c,side){
+ const x=e.clientX,scroller=$('scroll'),scroll=scroller.scrollLeft
+ const initial=side==='left'?c.at:finish(c),scale=px()
+ const geometry=ev=>{
+  const edge=initial+(ev.clientX-x+scroller.scrollLeft-scroll)/scale
+  return stretchGeometry(c,side,ev.shiftKey?snap(edge):edge)
+ }
+ const duration=k=>(word(c).end-word(c).start)/k.rate
+ el.classList.add('stretching')
+ el.setPointerCapture(e.pointerId)
+ const cleanup=()=>{
+  el.onpointermove=el.onpointerup=el.onpointercancel=el.onlostpointercapture=null
+ }
+ el.onpointermove=ev=>{
+  const k=geometry(ev)
+  el.style.left=k.at*scale+'px'
+  el.style.width=duration(k)*scale+'px'
+  $('hint').textContent=textOf(c)+' · '+rateLabel(k.rate)+' · '+duration(k).toFixed(3)+'초 · Shift로 박자 맞춤'
+ }
+ el.onpointercancel=el.onlostpointercapture=()=>{cleanup();draw(false)}
+ el.onpointerup=ev=>{
+  cleanup()
+  if(Math.abs(ev.clientX-x)>=1){
+   const k=geometry(ev)
+   if(Math.abs(k.rate-speed(c))>1e-9){
+    remember();applyStretch(c,k);extend()
+   }
+  }
+  select(c)
+ }
+}
 const charts=new WeakMap()
 let rulerKey=""
 function draw(dirty=true){
@@ -724,7 +769,7 @@ function draw(dirty=true){
  for(const c of clips){
  const el=document.createElement('div'),width=lengthOf(c)*px()
  el.className='clip'+(c.id===selected?' selected':'');el.style.left=c.at*px()+'px';el.style.width=width+'px'
- el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+(c.rate?' · '+c.rate+'×':'')
+ el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+' · '+rateLabel(speed(c))
  if(c.at<coveredUntil-1e-6){
   el.classList.add('overlap')
   el.title+=' · 겹친 구간 우선 재생 · Shift+클릭으로 아래 클립 선택'
@@ -738,9 +783,18 @@ function draw(dirty=true){
   chart.dataset.key=cacheKey;charts.set(c,chart)
  }
  el.append(chart)
+ for(const side of ['left','right']){
+  const edge=document.createElement('span')
+  edge.className='speed-edge '+side
+  edge.dataset.edge=side
+  edge.title='드래그로 배속 조절 · Shift로 박자 맞춤'
+  el.append(edge)
+ }
  el.onpointerdown=e=>{
  if(e.button!==0)return
  e.stopPropagation();pause()
+ const side=e.target.dataset.edge
+ if(side)return dragEdge(e,el,c,side)
  if(e.shiftKey){
   const t=pos(e),layers=clips.filter(k=>k.at<=t&&t<finish(k))
   if(layers.length>1){
@@ -767,7 +821,7 @@ function draw(dirty=true){
  $('shade').style.left=$('marker').style.left=end*px()+'px';$('duration').textContent='/ '+fmt(end)
  $('end').value=+end.toFixed(3)
  $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=!active()
- $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+'   /   Alt + ← → 5ms · Shift+클릭 겹친 클립 선택':'겹치면 뒤 클립 우선 · Alt 드래그로 자유 배치'
+ $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+' · '+rateLabel(speed(active()))+'   /   양끝 드래그로 배속 조절':'겹치면 뒤 클립 우선 · Alt 드래그로 자유 배치'
  if(dirty)changed();preview()
 }
 function select(c){

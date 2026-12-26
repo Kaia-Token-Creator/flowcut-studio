@@ -152,7 +152,13 @@ const Rap = (() => {
  function stretch(x,rate,knots){
   if(rate===1&&!knots)return x.slice()
   const n=Math.round(x.length/rate),out=new Float32Array(n)
-  const hop=768,overlap=528
+  // Both the attack and final grain must fit even on short slowed clips.
+  const shortest=Math.min(x.length,n)
+  if(shortest<96){
+   for(let i=0;i<n;i++)out[i]=x[Math.round(i*(x.length-1)/Math.max(1,n-1))]
+   return out
+  }
+  const hop=Math.min(768,Math.floor(shortest/4)),overlap=Math.round(hop*528/768)
   out.set(x.subarray(0,Math.min(n,hop+overlap)))
   for(let i=hop;i<n-overlap;i+=hop){
    const last=n-i<=2*hop+overlap
