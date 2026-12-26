@@ -122,7 +122,7 @@ async function render(track,config){
   const stop=Math.min(total,Math.ceil(c.stop*fps-1e-7))
   if(stop<=frame)continue
   const ink=c.show?await caption(index):null
-  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+sourceOffset(c,(frame+i)/fps-c.at)))
+  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+sourceOffset(c,Math.max(0,(frame+i)/fps-c.origin))))
   try{
    for await(const result of sink.canvasesAtTimestamps(times)){
     if(!result)throw Error('클립을 읽지 못했습니다. 어절 시작 시간을 확인하세요.')

@@ -18,10 +18,37 @@ paths.zoom=paths.search+'M7 10h6m-3-3v6'
 function icon(k){return '<svg viewBox="0 0 24 24" fill="'+(k==='play'?'currentColor':'none')+'" stroke="currentColor" stroke-width="'+(k==='grip'?3:1.8)+'" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'}
 document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon)))
 const say=t=>$('message').textContent=t,clamp=(x,l,h)=>Math.max(l,Math.min(h,x)),sleep=t=>new Promise(r=>setTimeout(r,t))
-const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(v=>String(v).padStart(2,'0')).join(':')+'.'+String(Math.floor(t*100+1e-6)%100).padStart(2,'0')
+const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(v=>String(v).padStart(2,'0')).join(':')+'.'+String(Math.floor(t*1000+1e-6)%1000).padStart(3,'0')
 const defaults={font:'sans-serif',bold:true,italic:false,underline:false,size:11,x:50,y:78,color:'#ffffff',stroke:'#08080a',width:6,bg:'#101116',opacity:0,shadow:'#000000',blur:8,depth:5,angle:0,spacing:0,radius:14,show:true,gradient:false,second:'#ff4177'}
 let style={...defaults},words=[],clips=[],selected=null,seq=0,file=null,url='',info=null,at=0,end=16,bpm=90,manual=false,busy=false
 const videos=[...document.querySelectorAll('video')],cv=$('caption'),active=()=>clips.find(c=>c.id===selected),word=c=>words[c.w],speed=c=>c.rate||1,lengthOf=c=>(word(c).end-word(c).start)/speed(c),finish=c=>c.at+lengthOf(c),textOf=c=>c.text??word(c).text
+// The DOM paints in this same order. Split only the playback plan, so
+// moving or deleting an overlapping clip reveals the original underneath.
+let spans=[]
+function resolveOverlaps(){
+ clips.sort((a,b)=>a.at-b.at||a.id-b.id)
+ const events=[...new Set(clips.flatMap(c=>[c.at,finish(c)]))].sort((a,b)=>a-b)
+ const result=[],stack=[]
+ let next=0
+ for(let i=0;i+1<events.length;i++){
+  const t=events[i],stop=events[i+1]
+  while(next<clips.length&&clips[next].at<=t)stack.push(clips[next++])
+  while(stack.length&&finish(stack.at(-1))<=t)stack.pop()
+  const clip=stack.at(-1)
+  if(!clip)continue
+  const prev=result.at(-1)
+  if(prev?.clip===clip&&prev.stop===t)prev.stop=stop
+  else result.push({clip,at:t,stop})
+ }
+ return result
+}
+function visibleAt(t){return spans.find(s=>s.at<=t&&t<s.stop)?.clip}
+function exportPlan(){
+ return spans.filter(s=>s.at<end).map(({clip:c,at,stop})=>({
+  at,origin:c.at,stop:Math.min(stop,end),start:word(c).start,
+  rate:speed(c),knots:c.knots,show:c.style.show&&!!textOf(c)
+ }))
+}
 let historyBack=[],historyNext=[]
 function snapshot(){return JSON.stringify({words,clips,selected,style,end,manual,bpm})}
 function changed(){planBackup();$('showResult').hidden=true;$('download').hidden=true;$('export').hidden=false;$('export').disabled=!clips.length||busy}
@@ -109,7 +136,7 @@ $('text').oninput=()=>{if(active()){active().text=$('text').value;at=active().at
 $('apply').onclick=()=>{remember();clips.forEach(c=>c.style={...style});preview();say('모든 클립에 자막 스타일과 위치를 적용했어요.')}
 $('reset').onclick=()=>{remember();modify(defaults)}
 cv.onpointerdown=e=>{
- const c=clips.find(c=>c.at<=at&&at<finish(c))
+ const c=visibleAt(at)
  if(!c)return
  remember();selected=c.id;style={...c.style};draw();sync()
  cv.setPointerCapture(e.pointerId)
@@ -158,11 +185,11 @@ function preview(){
  $('clock').textContent=fmt(at);$('cursor').style.left=at*px()+'px'
  const scroll=$('scroll')
  if(playing&&(at*px()>scroll.scrollLeft+scroll.clientWidth-10||at*px()<scroll.scrollLeft))scroll.scrollLeft=at*px()-50
- let c=clips.find(c=>c.at<=at&&at<finish(c))
+ let c=visibleAt(at)
  if(c!==lastClip||!playing)paint(cv,c)
  if(!info||!clips.length){paint(cv,null);return}
- const prev=c?null:clips.findLast(k=>finish(k)<=at)
- const t=c?word(c).start+Rap.sourceTime(c.knots,at-c.at,speed(c)):prev?Math.max(word(prev).start,word(prev).end-1/30):word(clips[0]).start
+ const prev=c?null:spans.findLast(k=>k.stop<=at)?.clip
+ const t=c?word(c).start+Rap.sourceTime(c.knots,at-c.at,speed(c)):prev?Math.max(word(prev).start,word(prev).end-1/30):word(spans[0].clip).start
  if(c!==lastClip||!playing){
  const old=videos[front],next=videos[1-front]
  old.pause()
@@ -170,13 +197,16 @@ function preview(){
  const vid=videos[front]
  if(Math.abs(vid.currentTime-t)>.008)vid.currentTime=t
  if(c&&playing){vid.muted=true;vid.playbackRate=speed(c);vid.play().catch(()=>{})}
- const upcoming=clips.find(k=>k.at>at)
- if(upcoming)videos[1-front].currentTime=word(upcoming).start
+ const upcoming=spans.find(k=>k.at>at)
+ if(upcoming){
+  const u=upcoming.clip
+  videos[1-front].currentTime=word(u).start+Rap.sourceTime(u.knots,upcoming.at-u.at,speed(u))
+ }
  lastClip=c
  }else if(c&&!videos[front].seeking&&Math.abs(videos[front].currentTime-t)>.18)videos[front].currentTime=t
 }
 function focusAt(){
- const c=clips.find(c=>c.at<=at&&at<finish(c))
+ const c=visibleAt(at)
  if(!c||selected===c.id)return
  selected=c.id;style={...c.style};sync()
  document.querySelectorAll('.clip').forEach((el,i)=>el.classList.toggle('selected',clips[i].id===selected))
@@ -192,14 +222,23 @@ function tick(){
 // Use the same rendered 48 kHz voice track for playback and encoding.
 function voiceTrack(){
  const data=new Float32Array(Math.ceil(end*48000)),x=speech.getChannelData(0)
- for(const c of clips){
-  if(c.at>=end)break
-  const w=word(c),offset=Math.round(c.at*48000)
+ const parts=new Map()
+ for(const span of spans){
+  if(span.at>=end)break
+  if(!parts.has(span.clip))parts.set(span.clip,[])
+  parts.get(span.clip).push(span)
+ }
+ for(const [c,ranges] of parts){
+  const w=word(c),origin=Math.round(c.at*48000)
   const raw=x.subarray(Math.round(w.start*48000),Math.round(w.end*48000))
   const y=c.accent?Rap.level(Rap.stretch(raw,speed(c),c.knots),c.accent)
     :speed(c)===1?raw:Rap.stretch(raw,speed(c))
-  const n=Math.min(y.length,data.length-offset)
-  for(let i=0;i<n;i++)data[offset+i]=y[i]*Math.min(1,i/144,(n-i)/144)
+  for(const range of ranges){
+   const offset=Math.round(range.at*48000),from=offset-origin
+   const n=Math.min(y.length-from,data.length-offset,Math.round(range.stop*48000)-offset)
+   const fade=Math.min(144,n/4)
+   for(let i=0;i<n;i++)data[offset+i]=y[from+i]*Math.min(1,i/fade,(n-i)/fade)
+  }
  }
  return data
 }
@@ -271,7 +310,7 @@ $('stopjob').onclick=()=>{cancelled=true;abortTask?.()}
 function runJob(script,data,transfer=[],onInk){
  return new Promise((resolve,reject)=>{
   if(cancelled)return reject(Error('작업을 취소했어요.'))
-  const worker=new Worker('./studio/'+script+'.js?v=32',{type:'module'})
+  const worker=new Worker('./studio/'+script+'.js?v=34',{type:'module'})
   function close(){worker.terminate();abortTask=null}
   const fail=msg=>{close();reject(Error(msg))}
   abortTask=()=>fail('작업을 취소했어요.')
@@ -499,7 +538,7 @@ $('edit').querySelector('form').onsubmit=e=>{
  e.preventDefault()
  const w={text:$('wordtext').value.trim(),start:+$('from').value,end:+$('to').value}
  if(!w.text||w.end<=w.start||w.end>info.duration+.001)return $('problem').textContent='어절과 시간을 확인하세요. 영상 길이 '+info.duration.toFixed(3)+'초'
- if(clips.some((c,i)=>c.w===editing&&c.at+(w.end-w.start)/speed(c)>(clips[i+1]?.at??300)+.00001))return $('problem').textContent='다음 클립과 겹칩니다. 먼저 간격을 늘려주세요.'
+ if(clips.some(c=>c.w===editing&&c.at+(w.end-w.start)/speed(c)>300.000001))return $('problem').textContent='클립이 5분을 넘어요.'
  remember()
  const old=words[editing]
  if(old?.joined)w.joined=true
@@ -511,7 +550,8 @@ $('edit').querySelector('form').onsubmit=e=>{
 }
 const px=()=>+$('zoom').value*bpm/60
 const pos=e=>clamp((e.clientX-$('rail').getBoundingClientRect().left)/px(),0,300)
-function snap(t){
+function snap(t,free=false){
+ if(free)return clamp(t,0,300)
  const step=+$('snap').value*60/bpm
  return clamp(step?Math.round(t/step)*step:t,0,300)
 }
@@ -519,7 +559,7 @@ function extend(){if(!manual)end=Math.min(300,Math.max(end,...clips.map(finish))
 const charts=new WeakMap()
 let rulerKey=""
 function draw(dirty=true){
- clips.sort((a,b)=>a.at-b.at)
+ spans=resolveOverlaps()
  const zoom=+$('zoom').value
  const width=Math.max($('scroll').clientWidth,Math.min(300,Math.max(end,...clips.map(finish))+8*60/bpm)*px()+24)
  $('rail').style.width=width+'px';$('rail').style.setProperty('--beat',zoom+'px')
@@ -535,10 +575,16 @@ function draw(dirty=true){
  }
  }
  $('lane').replaceChildren()
+ let coveredUntil=0
  for(const c of clips){
  const el=document.createElement('div'),width=lengthOf(c)*px()
  el.className='clip'+(c.id===selected?' selected':'');el.style.left=c.at*px()+'px';el.style.width=width+'px'
  el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+(c.rate?' · '+c.rate+'×':'')
+ if(c.at<coveredUntil-1e-6){
+  el.classList.add('overlap')
+  el.title+=' · 겹친 구간 우선 재생 · Shift+클릭으로 아래 클립 선택'
+ }
+ coveredUntil=Math.max(coveredUntil,finish(c))
  let chart=charts.get(c)
  const cacheKey=word(c).start+'-'+word(c).end+'-'+Math.ceil(width)
  if(!chart||chart.dataset.key!==cacheKey){
@@ -550,15 +596,23 @@ function draw(dirty=true){
  el.onpointerdown=e=>{
  if(e.button!==0)return
  e.stopPropagation();pause()
+ if(e.shiftKey){
+  const t=pos(e),layers=clips.filter(k=>k.at<=t&&t<finish(k))
+  if(layers.length>1){
+   const j=layers.findIndex(k=>k.id===selected)
+   select(layers[(j<0?layers.length-2:(j+layers.length-1)%layers.length)])
+   return
+  }
+ }
  const x=e.clientX,initial=c.at
  el.setPointerCapture(e.pointerId)
- el.onpointermove=ev=>{el.style.left=snap(initial+(ev.clientX-x)/px())*px()+'px'}
+ el.onpointermove=ev=>{el.style.left=snap(initial+(ev.clientX-x)/px(),ev.altKey)*px()+'px'}
  el.onpointercancel=()=>draw()
  el.onpointerup=ev=>{
  let t=initial
- if(Math.abs(ev.clientX-x)>3){
- t=snap(initial+(ev.clientX-x)/px())
- if(!fits(c.w,t,c.id)){say('클립이 겹치거나 5분을 넘어요.');t=initial}
+ if(Math.abs(ev.clientX-x)>=(ev.altKey?1:2)){
+ t=snap(initial+(ev.clientX-x)/px(),ev.altKey)
+ if(!fits(c.w,t,c.id)){say('클립이 5분을 넘어요.');t=initial}
  else{remember();c.at=t;extend()}
  }
  select(c)
@@ -568,7 +622,7 @@ function draw(dirty=true){
  $('shade').style.left=$('marker').style.left=end*px()+'px';$('duration').textContent='/ '+fmt(end)
  $('end').value=+end.toFixed(3)
  $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=!active()
- $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+'   /   ← → 위치 이동':'눈금을 클릭해 재생 위치를 바꾸세요.'
+ $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+'   /   Alt + ← → 5ms · Shift+클릭 겹친 클립 선택':'겹치면 뒤 클립 우선 · Alt 드래그로 자유 배치'
  if(dirty)changed();preview()
 }
 function select(c){
@@ -576,27 +630,23 @@ function select(c){
  if(c){style={...c.style};at=Math.min(c.at,end)}
  sync();draw(false)
 }
-function fits(w,t,except){
- const b=t+(words[w].end-words[w].start)/speed(clips.find(c=>c.id===except)||{})
- return b<=300.000001&&!clips.some(c=>c.id!==except&&t<finish(c)-1e-6&&b>c.at+1e-6)
+function fits(w,t,id){
+ const c=clips.find(c=>c.id===id)
+ return t>=0&&t+(words[w].end-words[w].start)/(c?speed(c):1)<=300.000001
 }
 function insert(w,t,advance=false,copy=null){
  if(!words[w]||clips.length>=600)return say('클립은 600개까지 배치할 수 있습니다.')
- t=snap(t)
- if(advance){
- const grid=+$('snap').value*60/bpm
- for(const c of clips)if(t<finish(c)-1e-6&&t+words[w].end-words[w].start>c.at+1e-6)t=grid?Math.ceil(finish(c)/grid-1e-6)*grid:finish(c)
- }
- if(!fits(w,t))return say('빈 위치에 놓으세요. 클립을 겹치거나 5분을 넘길 수 없어요.')
+ if(!fits(w,t,copy?.id))return say('클립이 5분을 넘어요.')
  remember()
- const c={w,id:++seq,at:t,style:{...(copy?.style||style)},text:copy?.text}
+ const c={...copy,w,id:++seq,at:t,style:{...(copy?.style||style)}}
  clips.push(c);extend();select(c)
- say(t>=end?'컷 지점 뒤에 있어요. 종료 시간을 늘려주세요.':'클립을 끌어 옮기거나 자막을 꾸며보세요.')
+ if(advance)seek(finish(c))
+ say(t>=end?'컷 지점 뒤에 있어요. 종료 시간을 늘려주세요.':'겹치는 동안 뒤 클립이 우선 재생됩니다.')
 }
-$('duplicate').onclick=()=>{const c=active();if(c)insert(c.w,finish(c),true,c)}
+$('duplicate').onclick=()=>{const c=active();if(c)insert(c.w,finish(c),false,c)}
 $('delete').onclick=()=>{if(active()){remember();clips=clips.filter(c=>c.id!==selected);select(null);if(!clips.length)videos[front].currentTime=0}}
 $('rail').ondragover=e=>{
- e.preventDefault();$('ghost').hidden=false;$('ghost').style.left=snap(pos(e))*px()+'px'
+ e.preventDefault();$('ghost').hidden=false;$('ghost').style.left=snap(pos(e),e.altKey)*px()+'px'
  const r=$('scroll').getBoundingClientRect()
  if(e.clientX>r.right-35)$('scroll').scrollLeft+=18
  if(e.clientX<r.left+35)$('scroll').scrollLeft-=18
@@ -604,7 +654,7 @@ $('rail').ondragover=e=>{
 document.addEventListener('dragend',()=>$('ghost').hidden=true)
 $('rail').ondrop=e=>{
  e.preventDefault();$('ghost').hidden=true
- try{const {w}=JSON.parse(e.dataTransfer.getData('text/plain'));if(Number.isInteger(w))insert(w,pos(e))}catch{}
+ try{const {w}=JSON.parse(e.dataTransfer.getData('text/plain'));if(Number.isInteger(w))insert(w,snap(pos(e),e.altKey))}catch{}
 }
 $('rail').onpointerdown=e=>{
  if(e.button!==0)return
@@ -636,7 +686,7 @@ document.addEventListener('keydown',e=>{
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
  e.preventDefault()
- const step=(+$('snap').value*60/bpm||1/30)*(e.key==='ArrowLeft'?-1:1),c=active()
+ const step=(e.altKey ? .005 : (+$('snap').value*60/bpm||.005))*(e.key==='ArrowLeft'?-1:1),c=active()
  if(c&&!e.shiftKey){let t=Math.max(0,c.at+step);if(fits(c.w,t,c.id)){remember();c.at=t;extend();select(c)}}
  else seek(at+step)
  }
@@ -668,8 +718,8 @@ $('export').onclick=async()=>{
  say('내 PC에서 인코더 준비 중…')
  const light=$('quality').value==='eco'
  const [width,height]=dims(info.width,info.height,light?1280:1920)
- const items=clips.filter(c=>c.at<end)
- const layout=items.map(c=>({at:c.at,knots:c.knots,rate:speed(c),start:word(c).start,stop:Math.min(end,finish(c)),show:c.style.show&&!!textOf(c)}))
+ const items=spans.filter(s=>s.at<end).map(s=>s.clip)
+ const layout=exportPlan()
  const buf=await loadBeat()
  const beat=[0,1].map(i=>buf.getChannelData(Math.min(i,buf.numberOfChannels-1)).slice())
  const pcm=voiceTrack()
