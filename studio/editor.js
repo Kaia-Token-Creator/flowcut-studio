@@ -49,7 +49,7 @@ function exportPlan(){
   rate:speed(c),knots:c.knots,show:c.style.show&&!!textOf(c)
  }))
 }
-let historyBack=[],historyNext=[]
+let historyBack=[],historyNext=[],clipCopy=null
 function snapshot(){return JSON.stringify({words,clips,selected,style,end,manual,bpm})}
 function changed(){planBackup();$('showResult').hidden=true;$('download').hidden=true;$('export').hidden=false;$('export').disabled=!clips.length||busy}
 function remember(){pause();historyBack.push(snapshot());if(historyBack.length>30)historyBack.shift();historyNext=[];changed()}
@@ -286,6 +286,7 @@ function backup(){
 window.addEventListener('pagehide',backup)
 let refineSpeech,lastAlignment
 function clearProject(){
+ clipCopy=null
  refineSpeech=null;lastAlignment=null
  pause()
  clearResult()
@@ -612,7 +613,7 @@ function draw(dirty=true){
  let t=initial
  if(Math.abs(ev.clientX-x)>=(ev.altKey?1:2)){
  t=snap(initial+(ev.clientX-x)/px(),ev.altKey)
- if(!fits(c.w,t,c.id)){say('클립이 5분을 넘어요.');t=initial}
+ if(!fits(c.w,t,c)){say('클립이 5분을 넘어요.');t=initial}
  else{remember();c.at=t;extend()}
  }
  select(c)
@@ -630,13 +631,12 @@ function select(c){
  if(c){style={...c.style};at=Math.min(c.at,end)}
  sync();draw(false)
 }
-function fits(w,t,id){
- const c=clips.find(c=>c.id===id)
+function fits(w,t,c){
  return t>=0&&t+(words[w].end-words[w].start)/(c?speed(c):1)<=300.000001
 }
 function insert(w,t,advance=false,copy=null){
  if(!words[w]||clips.length>=600)return say('클립은 600개까지 배치할 수 있습니다.')
- if(!fits(w,t,copy?.id))return say('클립이 5분을 넘어요.')
+ if(!fits(w,t,copy))return say('클립이 5분을 넘어요.')
  remember()
  const c={...copy,w,id:++seq,at:t,style:{...(copy?.style||style)}}
  clips.push(c);extend();select(c)
@@ -679,15 +679,39 @@ function trim(t){
 $('cut').onclick=()=>trim(at);$('end').onchange=()=>trim(+$('end').value)
 $('zoom').oninput=()=>{draw(false);wave();$('scroll').scrollLeft=Math.max(0,at*px()-$('scroll').clientWidth/2)}
 $('beat').onchange=()=>{remember();bpm=+$('beat').value;if(!manual&&!clips.length)end=24*60/bpm;draw();loadBeat();if(clips.length)say('반주 변경 · 자동생성을 누르면 새 박자에 맞춰 다시 배치합니다.')}
+function copyClip(){
+ const c=active()
+ if(!c)return say('복사할 클립을 먼저 선택하세요.')
+ clipCopy=structuredClone({clip:c,source:word(c)})
+ say('클립 복사 완료 · 원하는 위치에서 Ctrl+V')
+}
+function pasteClip(){
+ const {clip,source}=clipCopy
+ const w=words[clip.w]
+ if(!w||w.start!==source.start||w.end!==source.end)
+  return say('원본 구간이 변경됐어요. 클립을 다시 복사하세요.')
+ if(manual&&at>=end)return say('컷 지점 앞을 선택하거나 끝 시간을 늘려주세요.')
+ insert(clip.w,at,true,{...clip,text:clip.text??(w.text===source.text?undefined:source.text)})
+}
 document.addEventListener('keydown',e=>{
  if(busy||$('replaceDialog').open||$('edit').open||$('result').open||e.target.matches('input,select,textarea'))return
+ if(e.target.isContentEditable||e.isComposing||e.defaultPrevented)return
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey){
+  const key=e.key.toLowerCase()
+  if(key==='c'&&active()&&!window.getSelection()?.toString()){
+   e.preventDefault();if(!e.repeat)copyClip();return
+  }
+  if(key==='v'&&clipCopy){
+   e.preventDefault();if(!e.repeat)pasteClip();return
+  }
+ }
  if(e.code==='Space'){e.preventDefault();play()}
  if(e.key==='Delete'||e.key==='Backspace')$('delete').click()
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
  e.preventDefault()
  const step=(e.altKey ? .005 : (+$('snap').value*60/bpm||.005))*(e.key==='ArrowLeft'?-1:1),c=active()
- if(c&&!e.shiftKey){let t=Math.max(0,c.at+step);if(fits(c.w,t,c.id)){remember();c.at=t;extend();select(c)}}
+ if(c&&!e.shiftKey){let t=Math.max(0,c.at+step);if(fits(c.w,t,c)){remember();c.at=t;extend();select(c)}}
  else seek(at+step)
  }
 })

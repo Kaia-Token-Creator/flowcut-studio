@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Flowcut — 어절 영상 편집기</title><link rel="stylesheet" href="./studio/style.css?v=34"></head>
-<body><header><div class="brand"><i>///</i> flowcut</div><span class="badge">LOCAL 3.3.1</span><span class="divider"></span><span id="filename">새 프로젝트</span>
+<body><header><div class="brand"><i>///</i> flowcut</div><span class="badge">LOCAL 3.3.2</span><span class="divider"></span><span id="filename">새 프로젝트</span>
 <button id="stopjob" hidden>작업 취소</button><div class="grow"></div><button id="undo" title="실행 취소 (Ctrl+Z)" data-icon="undo"></button><button id="redo" title="다시 실행 (Ctrl+Shift+Z)" data-icon="redo"></button>
 <select id="quality" aria-label="저장 화질" title="최대 해상도와 프레임 수"><option value="eco">절전 · 720p</option><option value="full">고화질 · 1080p</option></select><button id="export" class="primary" data-icon="save" disabled>MP4 내보내기</button><button id="showResult" hidden>결과 확인</button><a hidden id="download" class="primary" download="Flowcut.mp4">MP4 저장</a></header>
 <main><div class="workspace">
@@ -35,7 +35,7 @@
 <button id="cut" data-icon="cut">여기서 컷</button><label>끝 <input id="end" type="number" min=".04" max="300" step=".001" value="16">초</label></div>
 <div class="lanes"><aside><div>마디</div><div data-icon="film">영상 · 음성</div><div data-icon="music">반주</div></aside>
 <div id="scroll"><div id="rail"><div id="ruler"></div><div id="lane"></div><div id="wave"></div><div id="shade"></div><div id="marker" title="드래그로 종료 위치 조절"></div><div id="cursor"></div><div id="ghost" hidden></div></div></div></div>
-<div class="bottom"><span id="hint">눈금을 클릭해 재생 위치를 바꾸세요.</span><div class="grow"></div><span>Space &nbsp; 재생 / 정지 &nbsp; · &nbsp; Del &nbsp; 삭제</span></div></section>
+<div class="bottom"><span id="hint">눈금을 클릭해 재생 위치를 바꾸세요.</span><div class="grow"></div><span>Ctrl+C / V &nbsp; 복사 / 붙여넣기 &nbsp; · &nbsp; Space &nbsp; 재생 / 정지 &nbsp; · &nbsp; Del &nbsp; 삭제</span></div></section>
 </main>
 <dialog id="edit"><form method="dialog"><h2>어절 수정</h2><input id="wordtext" maxlength="80" required placeholder="어절 입력"><div class="pair"><label>시작 (초)<input type="number" id="from" min="0" step=".0001" required></label><label>끝 (초)<input type="number" id="to" min="0" step=".0001" required></label></div><div class="pair"><button type="button" id="correct">자동 보정</button><button type="button" id="shorten">끝 −0.1초</button><button type="button" id="lengthen">끝 +0.1초</button></div><small>보관함의 변경은 이 어절을 사용한 클립에도 적용됩니다.</small><div id="problem"></div><div class="pair"><button type="button" id="sample" data-icon="play">듣기</button><div class="grow"></div><button type="button" id="cancel">취소</button><button class="primary">저장</button></div></form></dialog>
 <dialog id="replaceDialog"><form method="dialog">
@@ -47,4 +47,4 @@
 <div class="pair"><button id="cancelReplace" type="button">취소</button><button class="primary" id="confirmReplace" disabled>모두 바꾸기</button></div>
 </form></dialog>
 <dialog id="result"><video id="final" controls playsinline></video><div class="pair"><button id="closeResult">편집으로 돌아가기</button><div class="grow"></div><a id="saveResult" class="primary" download="Flowcut.mp4">MP4 저장</a></div></dialog>
-<button id="menu" hidden>어절 수정</button><script src="./studio/timing.js?v=32"></script><script src="./studio/rap.js?v=32"></script><script src="./studio/editor.js?v=35"></script></body></html>
+<button id="menu" hidden>어절 수정</button><script src="./studio/timing.js?v=32"></script><script src="./studio/rap.js?v=32"></script><script src="./studio/editor.js?v=36"></script></body></html>
