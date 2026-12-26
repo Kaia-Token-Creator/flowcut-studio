@@ -3,7 +3,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict')
 const ProjectFile=eval(fs.readFileSync(__dirname+'/../studio/project.js','utf8')+'\nProjectFile')
 const editor=fs.readFileSync(__dirname+'/../studio/editor.js','utf8')
 const defaults=eval('('+editor.match(/const defaults=(.*)/)[1]+')')
-const state={words:[{start:0,end:.5,text:'원본'}],clips:[],selected:2,style:defaults,end:16,manual:false,bpm:104}
+const state={words:[{start:0,end:.5,text:'원본'}],clips:[],groupIds:[1,2],selected:2,style:defaults,end:16,manual:false,bpm:104}
 const view={at:2.25,left:123,top:70,zoom:260,snap:'.125',volume:43,lang:'ko',model:'small',quality:'full',search:'테스트',sort:'time'}
 for(let id=1;id<=2;id++)state.clips.push({id,w:0,at:2,rate:1.25,knots:[[0,0],[.4,.5]],text:'교정'+id,style:{...defaults,font:'FlowcutLocal1'}})
 const video=new File([new Uint8Array([255,1,0,2,0,33])],'영상.mp4',{type:'video/mp4'})
@@ -21,7 +21,7 @@ const beat=new Blob([fs.readFileSync(__dirname+'/../beats/104.mp3')],{type:'audi
  assert.equal(await out.fonts[0].file.text(),'test')
  await assert.rejects(read(blob.slice(0,-1)))
  await assert.rejects(read(new Blob(['not a project'])))
- for(const invalid of [{bpm:0},{selected:7},{end:310},{style:{...defaults,unknown:true}},{clips:[{...state.clips[1],w:55}]}])
+ for(const invalid of [{groupIds:[2,99]},{bpm:0},{selected:7},{end:310},{style:{...defaults,unknown:true}},{clips:[{...state.clips[1],w:55}]}])
   await assert.rejects(read(ProjectFile.pack({...state,...invalid},view,video,beat,fonts)))
  console.log('Project round-trip, attachments and invalid inputs passed')
 })()

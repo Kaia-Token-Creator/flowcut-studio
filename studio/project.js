@@ -39,6 +39,8 @@ const ProjectFile=(()=>{
    }
   }
   requireValid(selected===null||ids.has(selected))
+  const group=state.groupIds??[]
+  requireValid(Array.isArray(group)&&group.length<=clips.length&&new Set(group).size===group.length&&group.every(id=>ids.has(id))&&(!group.length||group.includes(selected)))
  }
  function pack(state,view,video,beat,fonts){
   const assets=[video,beat,...fonts.map(f=>f.file)]

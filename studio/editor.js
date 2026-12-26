@@ -49,14 +49,15 @@ function exportPlan(){
   rate:speed(c),knots:c.knots,show:c.style.show&&!!textOf(c)
  }))
 }
+let groupIds=[]
 let historyBack=[],historyNext=[],clipCopy=null
-function snapshot(){return JSON.stringify({words,clips,selected,style,end,manual,bpm})}
+function snapshot(){return JSON.stringify({words,clips,selected,style,end,manual,bpm,groupIds})}
 function changed(){planBackup();$('showResult').hidden=true;$('download').hidden=true;$('export').hidden=false;$('export').disabled=!clips.length||busy}
 function remember(){pause();historyBack.push(snapshot());if(historyBack.length>30)historyBack.shift();historyNext=[];changed()}
 function restore(from,to){
  if(!from.length||busy)return
  pause();to.push(snapshot())
- ;({words,clips,selected,style,end,manual,bpm}=JSON.parse(from.pop()))
+ ;({words,clips,selected,style,end,manual,bpm,groupIds=[]}=JSON.parse(from.pop()))
  $('beat').value=bpm;at=Math.min(at,end);sync();list();draw();loadBeat()
 }
 $('undo').onclick=()=>restore(historyBack,historyNext)
@@ -139,7 +140,7 @@ $('reset').onclick=()=>{remember();modify(defaults)}
 cv.onpointerdown=e=>{
  const c=visibleAt(at)
  if(!c)return
- remember();selected=c.id;style={...c.style};draw();sync()
+ remember();groupIds=[];selected=c.id;style={...c.style};draw();sync()
  cv.setPointerCapture(e.pointerId)
  const move=ev=>{let r=cv.getBoundingClientRect();modify({x:clamp(Math.round((ev.clientX-r.left)/r.width*100),0,100),y:clamp(Math.round((ev.clientY-r.top)/r.height*100),0,100)})}
  cv.onpointermove=move;cv.onlostpointercapture=()=>cv.onpointermove=null
@@ -265,7 +266,7 @@ function preview(){
 }
 function focusAt(){
  const c=visibleAt(at)
- if(!c||selected===c.id)return
+ if(!c||groupIds.length||selected===c.id)return
  selected=c.id;style={...c.style};sync()
  document.querySelectorAll('.clip').forEach((el,i)=>el.classList.toggle('selected',clips[i].id===selected))
  $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=false
@@ -396,7 +397,7 @@ async function openProject(blob){
   for(const {newId,face,file:f} of loaded){
    document.fonts.add(face);$('font').add(new Option(f.name,newId));fontAssets.set(newId,f)
   }
-  ;({words,clips,selected,style,end,manual,bpm}=state)
+  ;({words,clips,selected,style,end,manual,bpm,groupIds=[]}=state)
   seq=Math.max(seq,...clips.map(c=>c.id))
   for(const id of ['zoom','snap','sort','search','lang','model','quality'])$(id).value=view[id]
   showModelSize()
@@ -429,7 +430,7 @@ function backup(){
 window.addEventListener('pagehide',backup)
 let refineSpeech,lastAlignment
 function clearProject(){
- clipCopy=null
+ groupIds=[];clipCopy=null
  refineSpeech=null;lastAlignment=null
  pause()
  clearResult()
@@ -509,7 +510,7 @@ async function generate(warning=''){
  const plan=Rap.arrange(corrected,speech.getChannelData(0),buf,bpm)
  remember()
  clips=plan.clips.map(c=>({...c,id:++seq,text:prior.get(c.w)?.text,style:{...(prior.get(c.w)?.style||style)}}))
- end=plan.end;manual=false;selected=null;at=0
+ groupIds=[];end=plan.end;manual=false;selected=null;at=0
  $('scroll').scrollLeft=0;sync();draw()
  const check=clips.filter(c=>word(c).review).length
  say(warning+clips.length+'어절 · '+bpm+' BPM · 재생으로 확인'+(check?' · 확인 필요 '+check+'개':''))
@@ -558,7 +559,7 @@ async function analyzeFile(saved,auto=false){
  }
  videos.forEach(v=>{v.muted=true;v.currentTime=0})
  if(saved){
-  ;({words,clips,selected,style,end,manual,bpm}=JSON.parse(saved.state))
+  ;({words,clips,selected,style,end,manual,bpm,groupIds=[]}=JSON.parse(saved.state))
   seq=Math.max(seq,...clips.map(c=>c.id));$('lang').value=saved.lang;if(saved.model)$('model').value=saved.model;showModelSize()
   $('beat').value=bpm;$('vol').value=saved.volume;gain.gain.value=saved.volume/100;loadBeat();sync()
  }
@@ -746,6 +747,101 @@ function dragEdge(e,el,c,side){
   select(c)
  }
 }
+// Keep the anchor stable when extending or contracting the range.
+function members(){
+ return clips.filter(c=>c.id===selected||groupIds.includes(c.id))
+}
+function rangeTo(c){
+ const anchor=active()
+ if(!anchor)return select(c)
+ const a=clips.indexOf(anchor),b=clips.indexOf(c)
+ groupIds=clips.slice(Math.min(a,b),Math.max(a,b)+1).map(k=>k.id)
+ if(groupIds.length===1)groupIds=[]
+ draw(false);planBackup()
+}
+function bounds(group){
+ return {left:Math.min(...group.map(c=>c.at)),right:Math.max(...group.map(finish))}
+}
+function boundDelta(group,delta){
+ const {left,right}=bounds(group)
+ return clamp(delta,-left,300-right)
+}
+function shiftGroup(group,delta,copy,anchor,advance=false){
+ if(!group.length)return
+ if(copy&&group.length+clips.length>600)return say('복사하면 600개를 넘어요.')
+ const {left,right}=bounds(group)
+ if(left+delta<-.000001||right+delta>300.000001)return say('5분 안에 배치할 공간이 부족해요.')
+ remember()
+ const result=copy?structuredClone(group):group
+ const index=Math.max(0,group.indexOf(anchor))
+ for(const c of result){
+  c.at=Math.max(0,c.at+delta)
+  if(copy){c.id=++seq;clips.push(c)}
+ }
+ const main=result[index]
+ selected=main.id;style={...main.style}
+ groupIds=result.length>1?result.map(c=>c.id):[]
+ extend();at=Math.min(end,advance?bounds(result).right:main.at)
+ sync();draw()
+ if(copy)say(result.length+'개 복사 완료 · Ctrl+Z로 취소')
+}
+function dragGroup(e,el,c){
+ const group=members().includes(c)?members():[c]
+ const anchor=group.includes(active())?active():c
+ const lane=$('lane'),scroll=$('scroll'),x=e.clientX,offset=scroll.scrollLeft
+ const elements=group.map(k=>lane.children[clips.indexOf(k)])
+ const ghosts=[]
+ const scale=px(),initialWidth=$('rail').style.width
+ let moved=false
+ const copying=ev=>e.ctrlKey||e.metaKey||ev.ctrlKey||ev.metaKey
+ function delta(ev){
+  const dx=ev.clientX-x+scroll.scrollLeft-offset
+  return boundDelta(group,snap(c.at+dx/scale,ev.altKey)-c.at)
+ }
+ function cleanup(){
+  el.onpointermove=el.onpointerup=el.onpointercancel=el.onlostpointercapture=null
+  for(const ghost of ghosts)ghost.remove()
+  $('rail').style.width=initialWidth
+ }
+ el.setPointerCapture(e.pointerId)
+ el.onpointermove=ev=>{
+  if(!moved&&Math.abs(ev.clientX-x)<(ev.altKey?1:2))return
+  moved=true
+  const rect=scroll.getBoundingClientRect()
+  if(ev.clientX>rect.right-32)scroll.scrollLeft+=18
+  if(ev.clientX<rect.left+32)scroll.scrollLeft-=18
+  const d=delta(ev),copy=copying(ev)
+  const {left,right}=bounds(group)
+  $('rail').style.width=Math.max(parseFloat(initialWidth),(right+d)*scale+60)+'px'
+  elements.forEach((item,i)=>{
+   if(copy&&!ghosts[i]){
+    const ghost=item.cloneNode(false)
+    ghost.textContent=textOf(group[i]);ghost.className='clip copy-origin'
+    ghosts[i]=ghost;lane.append(ghost)
+   }
+   if(ghosts[i]){ghosts[i].hidden=!copy;ghosts[i].style.left=group[i].at*scale+'px'}
+   item.style.left=(group[i].at+d)*scale+'px'
+   item.classList.add('selected','moving')
+  })
+  $('hint').textContent=group.length+'개 '+(copy?'복사':'이동')+' · '+fmt(left+d)+' – '+fmt(right+d)
+ }
+ el.onpointercancel=el.onlostpointercapture=()=>{cleanup();draw(false)}
+ el.onpointerup=ev=>{
+  const d=delta(ev),copy=copying(ev)
+  cleanup()
+  if(!moved&&Math.abs(ev.clientX-x)<(ev.altKey?1:2)){
+   if(ev.altKey){
+    const t=pos(ev),layers=clips.filter(k=>k.at<=t&&t<finish(k))
+    const j=layers.findIndex(k=>k.id===selected)
+    if(layers.length>1)return select(layers[j<0?layers.length-2:(j+layers.length-1)%layers.length])
+   }
+   return select(c)
+  }
+  if(copy&&clips.length+group.length>600){draw(false);return say('복사하면 600개를 넘어요.')}
+  if(Math.abs(d)<1e-8)return draw(false)
+  shiftGroup(group,d,copy,anchor)
+ }
+}
 const charts=new WeakMap()
 let rulerKey=""
 function draw(dirty=true){
@@ -768,11 +864,11 @@ function draw(dirty=true){
  let coveredUntil=0
  for(const c of clips){
  const el=document.createElement('div'),width=lengthOf(c)*px()
- el.className='clip'+(c.id===selected?' selected':'');el.style.left=c.at*px()+'px';el.style.width=width+'px'
+ el.className='clip'+(c.id===selected||groupIds.includes(c.id)?' selected':'');el.style.left=c.at*px()+'px';el.style.width=width+'px'
  el.textContent=textOf(c);el.title=textOf(c)+' · '+fmt(c.at)+' – '+fmt(finish(c))+' · '+rateLabel(speed(c))
  if(c.at<coveredUntil-1e-6){
   el.classList.add('overlap')
-  el.title+=' · 겹친 구간 우선 재생 · Shift+클릭으로 아래 클립 선택'
+  el.title+=' · 겹친 구간 우선 재생 · Alt+클릭으로 아래 클립 선택'
  }
  coveredUntil=Math.max(coveredUntil,finish(c))
  let chart=charts.get(c)
@@ -794,38 +890,22 @@ function draw(dirty=true){
  if(e.button!==0)return
  e.stopPropagation();pause()
  const side=e.target.dataset.edge
+ if(e.ctrlKey||e.metaKey)return dragGroup(e,el,c)
+ if(e.shiftKey&&active()&&c.id!==selected)return rangeTo(c)
  if(side)return dragEdge(e,el,c,side)
- if(e.shiftKey){
-  const t=pos(e),layers=clips.filter(k=>k.at<=t&&t<finish(k))
-  if(layers.length>1){
-   const j=layers.findIndex(k=>k.id===selected)
-   select(layers[(j<0?layers.length-2:(j+layers.length-1)%layers.length)])
-   return
-  }
+ if(e.shiftKey)return rangeTo(c)
+ dragGroup(e,el,c)
  }
- const x=e.clientX,initial=c.at
- el.setPointerCapture(e.pointerId)
- el.onpointermove=ev=>{el.style.left=snap(initial+(ev.clientX-x)/px(),ev.altKey)*px()+'px'}
- el.onpointercancel=()=>draw()
- el.onpointerup=ev=>{
- let t=initial
- if(Math.abs(ev.clientX-x)>=(ev.altKey?1:2)){
- t=snap(initial+(ev.clientX-x)/px(),ev.altKey)
- if(!fits(c.w,t,c)){say('클립이 5분을 넘어요.');t=initial}
- else{remember();c.at=t;extend()}
- }
- select(c)
- }}
  $('lane').append(el)
  }
  $('shade').style.left=$('marker').style.left=end*px()+'px';$('duration').textContent='/ '+fmt(end)
  $('end').value=+end.toFixed(3)
  $('adjust').disabled=$('delete').disabled=$('duplicate').disabled=!active()
- $('hint').textContent=active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+' · '+rateLabel(speed(active()))+'   /   양끝 드래그로 배속 조절':'겹치면 뒤 클립 우선 · Alt 드래그로 자유 배치'
+ $('hint').textContent=groupIds.length?groupIds.length+'개 선택 · 드래그 이동 · Ctrl+드래그 복사 · Esc 해제':active()?textOf(active())+' · '+fmt(active().at)+' – '+fmt(finish(active()))+' · '+rateLabel(speed(active()))+'   /   Shift+클릭 범위 선택 · Ctrl+드래그 복사':'겹치면 뒤 클립 우선 · Alt 드래그로 자유 배치'
  if(dirty)changed();preview()
 }
 function select(c){
- pause();selected=c?.id??null
+ pause();groupIds=[];selected=c?.id??null
  if(c){style={...c.style};at=Math.min(c.at,end)}
  sync();draw(false)
 }
@@ -841,8 +921,18 @@ function insert(w,t,advance=false,copy=null){
  if(advance)seek(finish(c))
  say(t>=end?'컷 지점 뒤에 있어요. 종료 시간을 늘려주세요.':'겹치는 동안 뒤 클립이 우선 재생됩니다.')
 }
-$('duplicate').onclick=()=>{const c=active();if(c)insert(c.w,finish(c),false,c)}
-$('delete').onclick=()=>{if(active()){remember();clips=clips.filter(c=>c.id!==selected);select(null);if(!clips.length)videos[front].currentTime=0}}
+$('duplicate').onclick=()=>{
+ const group=members()
+ if(!group.length)return
+ const {left,right}=bounds(group)
+ shiftGroup(group,right-left,true,active())
+}
+$('delete').onclick=()=>{
+ if(!active())return
+ const remove=new Set(members())
+ remember();clips=clips.filter(c=>!remove.has(c));select(null)
+ if(!clips.length)videos[front].currentTime=0
+}
 $('rail').ondragover=e=>{
  e.preventDefault();$('ghost').hidden=false;$('ghost').style.left=snap(pos(e),e.altKey)*px()+'px'
  const r=$('scroll').getBoundingClientRect()
@@ -857,6 +947,12 @@ $('rail').ondrop=e=>{
 $('rail').onpointerdown=e=>{
  if(e.button!==0)return
  const rail=$('rail'),cut=e.target===$('marker')
+ if(!cut&&e.shiftKey&&active()){
+  pause()
+  const t=pos(e)
+  rangeTo(visibleAt(t)||clips.findLast(k=>k.at<=t)||clips[0])
+  return
+ }
  if(cut)remember();else pause()
  rail.setPointerCapture(e.pointerId)
  const move=ev=>{
@@ -880,16 +976,19 @@ $('beat').onchange=()=>{remember();bpm=+$('beat').value;if(!manual&&!clips.lengt
 function copyClip(){
  const c=active()
  if(!c)return say('복사할 클립을 먼저 선택하세요.')
- clipCopy=structuredClone({clip:c,source:word(c)})
- say('클립 복사 완료 · 원하는 위치에서 Ctrl+V')
+ clipCopy=structuredClone(members().map(clip=>({clip,source:word(clip)})))
+ say(clipCopy.length+'개 복사 완료 · 원하는 위치에서 Ctrl+V')
 }
 function pasteClip(){
- const {clip,source}=clipCopy
- const w=words[clip.w]
- if(!w||w.start!==source.start||w.end!==source.end)
-  return say('원본 구간이 변경됐어요. 클립을 다시 복사하세요.')
+ const group=[]
+ for(const {clip,source} of clipCopy){
+  const w=words[clip.w]
+  if(!w||w.start!==source.start||w.end!==source.end)
+   return say('원본 구간이 변경됐어요. 클립을 다시 복사하세요.')
+  group.push({...clip,text:clip.text??(w.text===source.text?undefined:source.text)})
+ }
  if(manual&&at>=end)return say('컷 지점 앞을 선택하거나 끝 시간을 늘려주세요.')
- insert(clip.w,at,true,{...clip,text:clip.text??(w.text===source.text?undefined:source.text)})
+ shiftGroup(group,at-bounds(group).left,true,group[0],true)
 }
 document.addEventListener('keydown',e=>{
  if(busy||$('replaceDialog').open||$('edit').open||$('result').open)return
@@ -907,13 +1006,17 @@ document.addEventListener('keydown',e=>{
    e.preventDefault();if(!e.repeat)pasteClip();return
   }
  }
+ if(e.key==='Escape'&&groupIds.length){select(active());return}
+ if(e.shiftKey&&active()&&(e.key==='Home'||e.key==='End')){
+  e.preventDefault();pause();rangeTo(e.key==='Home'?clips[0]:clips.at(-1));return
+ }
  if(e.code==='Space'){e.preventDefault();play()}
  if(e.key==='Delete'||e.key==='Backspace')$('delete').click()
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}
  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
  e.preventDefault()
  const step=(e.altKey ? .005 : (+$('snap').value*60/bpm||.005))*(e.key==='ArrowLeft'?-1:1),c=active()
- if(c&&!e.shiftKey){let t=Math.max(0,c.at+step);if(fits(c.w,t,c)){remember();c.at=t;extend();select(c)}}
+ if(c&&!e.shiftKey){const group=members(),d=boundDelta(group,step);if(d)shiftGroup(group,d,false,c)}
  else seek(at+step)
  }
 })

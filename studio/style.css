@@ -95,3 +95,6 @@ header #saveProject{color:var(--green)}
 .clip:hover .speed-edge,.clip.selected .speed-edge,.clip.stretching .speed-edge{opacity:.95}
 .clip .speed-edge:hover{background:#fff3}
 .clip.stretching{z-index:3;cursor:ew-resize;outline:1px solid var(--green);opacity:1}
+
+.clip.moving{z-index:3;pointer-events:none;opacity:.9;cursor:grabbing}
+.clip.copy-origin{opacity:.65;pointer-events:none;border-style:dashed}

@@ -32,7 +32,7 @@ for(const bpm of [90,100,120]){
   if(Math.abs(peak-k*step-.0225)<.03)aligned++
   stop=c.at+.39/c.rate
  }
- assert(stop<=end&&rests>0&&tight>0&&off>0&&aligned>=28)
+ assert(stop<=end&&rests>=5&&tight>=4&&off>0&&aligned>=28)
  console.log({bpm,rests,tight,off,aligned})
 }
 // A 200 Hz calibration tone should retain pitch through time compression.
