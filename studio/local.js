@@ -51,12 +51,22 @@ async function destination(name){
  }
 }
 function sourceOffset(c,t){
- if(!c.knots)return t*c.rate
+ if(!c.knots)return t*(c.rate??1)
  const knots=c.knots
  let j=1
  while(j<knots.length-1&&t>knots[j][0])j++
  const [a,b]=knots[j-1],[d,e]=knots[j]
  return b+(t-a)*(e-b)/(d-a)
+}
+// Editors opened before overlap support only send "at". A resumed
+// segment, however, must keep the original start (including zero).
+function sourceTimestamp(c,time,first,index){
+ const origin=c.origin??c.at
+ const value=c.start+sourceOffset(c,Math.max(0,time-origin))
+ if(!Number.isFinite(value)||!Number.isFinite(first)){
+  throw Error((index+1)+'번째 재생 구간의 원본 시간을 계산할 수 없어요. 발음 보정에서 시작과 끝을 확인하세요.')
+ }
+ return Math.max(first,value)
 }
 async function render(track,config){
  const {width,height,clips,pcm,beat,volume,end,light,name}=config
@@ -109,7 +119,7 @@ async function render(track,config){
   if(frame%(light?5:15)===0)await rest(light?9:1)
  }
  const first=await track.getFirstTimestamp()
- const startFrame=await sink.getCanvas(Math.max(first,clips[0].start))
+ const startFrame=await sink.getCanvas(sourceTimestamp(clips[0],clips[0].at,first,0))
  if(!startFrame)throw Error('첫 화면을 읽을 수 없습니다. 어절 시간을 확인하세요.')
  hold.drawImage(startFrame.canvas,0,0)
  async function gap(to){
@@ -121,8 +131,8 @@ async function render(track,config){
   await gap(Math.ceil(c.at*fps-1e-7))
   const stop=Math.min(total,Math.ceil(c.stop*fps-1e-7))
   if(stop<=frame)continue
+  const times=Array.from({length:stop-frame},(_,i)=>sourceTimestamp(c,(frame+i)/fps,first,index))
   const ink=c.show?await caption(index):null
-  const times=Array.from({length:stop-frame},(_,i)=>Math.max(first,c.start+sourceOffset(c,Math.max(0,(frame+i)/fps-c.origin))))
   try{
    for await(const result of sink.canvasesAtTimestamps(times)){
     if(!result)throw Error('클립을 읽지 못했습니다. 어절 시작 시간을 확인하세요.')

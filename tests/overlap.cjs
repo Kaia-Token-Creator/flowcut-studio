@@ -16,6 +16,17 @@ eval(section(src,'let spans=[]','let historyBack')+
  section(src,'function voiceTrack()','async function play()')+
  section(src,'function snap(t','function extend()')+
  section(local,'function sourceOffset','async function render')+`
+const legacy={at:1,start:7,rate:1.25}
+for(const fps of [24,30]){
+ for(let i=fps;i<fps*2;i++){
+  const t=i/fps
+  assert.equal(sourceTimestamp(legacy,t,0,0),7+(t-1)*1.25)
+ }
+}
+assert.equal(sourceTimestamp({at:2,start:0},2.5,0,0),.5)
+assert.equal(sourceTimestamp({at:2,start:3,origin:0,knots:[[0,0],[3,4.5]]},2,0,0),6)
+assert.equal(sourceTimestamp({at:2,start:3,knots:[[0,0],[3,4.5]]},2,0,0),3)
+assert.throws(()=>sourceTimestamp({at:1,start:NaN},1,0,2),/3번째/)
 add(1,0,0);add(3,2,1);add(2,1,1)
 spans=resolveOverlaps()
 assert.deepEqual(spans.map(s=>s.clip.id),[1,3,2,1])
@@ -26,7 +37,7 @@ assert.equal(visibleAt(3),undefined)
 const layout=exportPlan(),audio=voiceTrack()
 for(const [t,target] of [[.5,.5],[1.125,4.125],[1.5,3.5],[2.5,2.5]]){
  const item=layout.find(i=>t>=i.at&&t<i.stop)
- assert.equal(item.start+sourceOffset(item,t-item.origin),target)
+ assert.equal(sourceTimestamp(item,t,0,0),target)
  assert.equal(audio[Math.round(t*48000)],target)
 }
 assert.equal(audio[3.5*48000],0)
