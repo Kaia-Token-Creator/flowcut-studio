@@ -46,7 +46,7 @@ aside div:first-child,#ruler{height:32px;font:11px monospace;color:var(--muted)}
 aside div:nth-child(2),#lane{height:80px;border-block:1px solid #313338}aside div:last-child,#wave{height:55px}
 #scroll{overflow-x:auto;flex:1;scrollbar-color:#51555b #151619}#rail,#lane,#wave,#ruler{position:relative;user-select:none}#rail{--beat:88px;background:repeating-linear-gradient(to right,#ffffff10 0 1px,transparent 1px var(--beat)),repeating-linear-gradient(to right,#ffffff1c 0 1px,transparent 1px calc(4 * var(--beat)))}
 #ruler{cursor:pointer}#ruler span{position:absolute;top:9px;padding-left:6px}#lane{background:linear-gradient(90deg,#b8c3db05,transparent)}#lane:empty:after{content:'어절을 이곳에 드래그하세요';position:absolute;left:36px;top:30px;font-size:13px;color:#82868e;pointer-events:none}
-#wave{background-color:#9875ff22;background-repeat:repeat-x;background-position:center;cursor:pointer}
+#wave{background-color:#9875ff22;background-repeat:repeat-x;background-position:left center;cursor:pointer}
 #shade,#cursor,#marker,#ghost{position:absolute;top:0;bottom:0;pointer-events:none}
 #cursor{width:2px;background:var(--green);z-index:4}#cursor:before{content:'';position:absolute;left:-5px;border:6px solid transparent;border-top:10px solid var(--green)}
 #marker{background:#ff9968;width:2px;z-index:5}#marker:before{content:'끝';pointer-events:auto;cursor:ew-resize;position:absolute;right:0;font:bold 11px Arial;padding:4px 7px;background:#ff9968;color:#211712;border-radius:0 0 0 6px}
