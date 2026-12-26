@@ -77,3 +77,12 @@ dialog{background:var(--panel);color:white;border:1px solid #444;border-radius:1
 
 .clip.overlap{border-left:3px solid #ffa46d;box-shadow:-3px 0 5px #0006}
 .clip:active{z-index:2;opacity:.88}
+
+#beat{max-width:min(262px,65vw)}
+#filename{min-width:0;flex:0 1 auto}
+header button{white-space:nowrap}
+header #saveProject,header #openProject{border:1px solid var(--edge);padding:7px 10px}
+header #saveProject{color:var(--green)}
+@media(max-width:1100px){#filename,header .divider,header .badge{display:none}}
+@media(max-width:880px){header{height:auto;min-height:60px;padding-block:8px;flex-wrap:wrap}header #openProject,header #saveProject{padding:5px 7px}}
+@media(max-width:580px){header #openProject svg,header #saveProject svg{display:none}}

@@ -90,13 +90,14 @@ function paint(canvas,c){
 const presets=[
  ['기본',{}],['네온',{color:'#c3fa62',italic:true,width:0,shadow:'#a0fa33',blur:32,depth:0}],['펀치',{color:'#ffdf3a',stroke:'#16091c',width:9,shadow:'#ff3255',depth:10,blur:0,angle:-6}],['라벨',{bg:'#ffffff',color:'#111111',opacity:100,width:0,blur:0,depth:0}],
  ['필름',{font:'serif',color:'#ffedb5',width:0,spacing:9,blur:18}],['팝',{bg:'#7745fc',opacity:100,width:0,radius:65,italic:true}],['시안',{color:'#65eeff',shadow:'#ff1971',depth:7,blur:0,width:0,bold:true}],['박스',{opacity:84,underline:true,width:0,radius:0}]]
+const fontAssets=new Map()
 let fontCount=0
 $('fontfile').onchange=async e=>{
  const f=e.target.files[0];if(!f)return
  try{
  const name='FlowcutLocal'+(++fontCount)
  const face=await new FontFace(name,await f.arrayBuffer()).load()
- document.fonts.add(face);$('font').add(new Option(f.name,name))
+ document.fonts.add(face);$('font').add(new Option(f.name,name));fontAssets.set(name,f)
  remember();modify({font:name});say('이 브라우저에서만 글꼴을 불러왔어요.')
  }catch{say('글꼴을 열 수 없습니다. TTF, OTF, WOFF 파일을 선택하세요.')}
  e.target.value=''
@@ -146,9 +147,32 @@ cv.onpointerdown=e=>{
 const ac=new AudioContext({sampleRate:48000}),gain=ac.createGain(),beats={}
 gain.connect(ac.destination);gain.gain.value=.45
 let speech,backing,playing=false,nodes=[],startTime,raf,front=0,lastClip,listenNode
+const beatFiles=new Map()
+function beatFile(b){
+ if(!beatFiles.has(b)){
+  const pending=fetch('./beats/'+b+'.mp3').then(async r=>{
+   if(r.ok===false)throw Error('반주를 불러올 수 없습니다.')
+   return r.blob()
+  }).catch(e=>{beatFiles.delete(b);throw e})
+  beatFiles.set(b,pending)
+ }
+ return beatFiles.get(b)
+}
+async function decodeBeat(blob,b){
+ const audio=await ac.decodeAudioData(await blob.arrayBuffer())
+ // MP3 decoders can leave a partial frame of padding at the loop seam.
+ const bars=b===120?8:[90,100].includes(b)?6:4
+ const target=Math.round(bars*240*audio.sampleRate/b)
+ if(audio.length>target&&audio.length-target<=2304){
+  const loop=ac.createBuffer(audio.numberOfChannels,target,audio.sampleRate)
+  for(let ch=0;ch<audio.numberOfChannels;ch++)loop.copyToChannel(audio.getChannelData(ch).subarray(0,target),ch)
+  return loop
+ }
+ return audio
+}
 async function loadBeat(){
  const b=bpm
- if(!beats[b])beats[b]=fetch('./beats/'+b+'.mp3').then(r=>r.arrayBuffer()).then(a=>ac.decodeAudioData(a))
+ if(!beats[b])beats[b]=beatFile(b).then(blob=>decodeBeat(blob,b))
  try{let buf=await beats[b];if(b===bpm){backing=buf;wave()};return buf}
  catch(e){delete beats[b];say('반주를 불러올 수 없습니다.');throw e}
 }
@@ -162,10 +186,44 @@ function waveform(canvas,buf,start,duration,color){
  const h=Math.max(1,Math.min(H,peak*H*1.35))
  ctx.fillRect(x,(H-h)/2,1.7,h)
  }}
+// Peak height combines the stereo envelope with the rise above the
+// preceding 35 ms. Cache the 5 ms bins independently of timeline zoom.
+const impactCache=new WeakMap()
+function impacts(buf){
+ if(impactCache.has(buf))return impactCache.get(buf)
+ const l=buf.getChannelData(0),r=buf.getChannelData(buf.numberOfChannels>1?1:0)
+ const hop=Math.round(buf.sampleRate/200),n=Math.ceil(l.length/hop)
+ const env=new Float32Array(n),score=new Float32Array(n)
+ for(let j=0;j<n;j++){
+  let sum=0
+  for(let i=j*hop;i<Math.min(l.length,(j+1)*hop);i++)sum+=l[i]*l[i]+r[i]*r[i]
+  env[j]=Math.sqrt(sum/(hop*2))
+ }
+ for(let j=0;j<n;j++){
+  let past=0
+  for(let k=2;k<=8;k++)past+=env[(j-k+n)%n]/7
+  score[j]=env[j]+1.6*Math.max(0,env[j]-past)
+ }
+ const sorted=score.slice().sort(),limit=Math.max(.0001,sorted[Math.floor(.994*n)])
+ const values=score.map(x=>Math.min(1,x/limit)**1.38)
+ impactCache.set(buf,values)
+ return values
+}
 function wave(){
  if(!backing)return
- let c=document.createElement('canvas');c.width=Math.round(px()*backing.duration);c.height=42
- waveform(c,backing,0,backing.duration,'#b196fa');$('wave').style.backgroundImage='url('+c.toDataURL()+')'
+ const c=document.createElement('canvas'),values=impacts(backing)
+ const period=px()*backing.duration
+ c.width=Math.round(period);c.height=52
+ const ctx=c.getContext('2d')
+ for(let x=0;x<c.width;x+=3){
+  let v=0
+  for(let i=Math.floor(x*values.length/c.width);i<Math.min(values.length,Math.ceil((x+3)*values.length/c.width));i++)v=Math.max(v,values[i])
+  const h=Math.max(2,Math.round(50*v))
+  ctx.fillStyle=v>.79?'#e4d5ff':v>.45?'#b391ff':'#8566c5'
+  ctx.fillRect(x,(52-h)/2,v>.79?2.5:1.7,h)
+ }
+ $('wave').style.backgroundSize=period+'px 52px'
+ $('wave').style.backgroundImage='url('+c.toDataURL()+')'
 }
 $('vol').oninput=()=>{gain.gain.value=+$('vol').value/100;changed()}
 function stopListening(){if(listenNode)listenNode.stop();listenNode=null;$('listen').innerHTML=icon('play')}
@@ -266,7 +324,7 @@ async function audition(a,b){
  pause();await ac.resume();const n=source(speech);n.start(0,a,b-a);nodes.push(n)
 }
 function lock(on){
- busy=on;$('stopjob').hidden=!on;$('model').disabled=$('quality').disabled=on;$('auto').disabled=$('analyze').disabled=on||!file;$('file').disabled=on;$('lang').disabled=on
+ busy=on;$('openProject').disabled=on;$('saveProject').disabled=on||!file;$('stopjob').hidden=!on;$('model').disabled=$('quality').disabled=on;$('auto').disabled=$('analyze').disabled=on||!file;$('file').disabled=on;$('lang').disabled=on
  document.querySelectorAll('.styles,.library,.timeline,.controls').forEach(el=>el.inert=on)
  $('export').disabled=on||!clips.length
 }
@@ -275,6 +333,91 @@ function setSource(src){
  front=0;$('stage').hidden=false;$('drop').hidden=true
  videos[0].onloadedmetadata=()=>{sizePreview(videos[0].videoWidth,videos[0].videoHeight);fit();preview()}
 }
+function projectView(){
+ return {at,zoom:+$('zoom').value,snap:$('snap').value,volume:+$('vol').value,
+  left:$('scroll').scrollLeft,top:$('words').scrollTop,search:$('search').value,
+  sort:$('sort').value,lang:$('lang').value,model:$('model').value,quality:$('quality').value,
+  details:document.querySelector('.styles details').open,
+  stylesTop:document.querySelector('.styles .inside').scrollTop,
+  sourceTime:videos[front].currentTime}
+}
+const availableTempos=()=>Array.from($('beat').options,o=>+o.value)
+async function saveProject(){
+ if(!file||busy)return
+ pause()
+ const state=JSON.parse(snapshot()),view=projectView()
+ lock(true);$('stopjob').hidden=true;say('원본 영상과 편집 정보를 묶는 중…')
+ try{
+  const ids=new Set([style.font,...clips.map(c=>c.style.font)])
+  const fonts=[...ids].filter(id=>fontAssets.has(id)).map(id=>({id,file:fontAssets.get(id)}))
+  ProjectFile.validate(state,defaults,availableTempos())
+  const beat=await beatFile(bpm)
+  const blob=ProjectFile.pack(state,view,file,beat,fonts)
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(blob)
+  link.download=(file.name.replace(/\.[^.]+$/,'')||'Flowcut')+'.flowcut'
+  document.body.append(link);link.click();link.remove()
+  setTimeout(()=>URL.revokeObjectURL(link.href),120000)
+  say('편집 파일 다운로드 시작 · '+(blob.size/1048576).toFixed(1)+' MB · 원본 영상 포함')
+ }catch(e){say('편집 파일 저장 실패 · '+e.message)}finally{lock(false)}
+}
+async function openProject(blob){
+ if(!blob||busy)return
+ if((clips.length||words.length)&&!confirm('편집 파일을 열면 현재 작업을 교체합니다. 계속할까요?'))return
+ pause();cancelled=false;lock(true);say('편집 파일을 확인하는 중…')
+ try{
+  const tempos=availableTempos()
+  const {state,view,video,beat,fonts}=await ProjectFile.unpack(blob,defaults,tempos)
+  if(!Array.from($('snap').options,o=>o.value).includes(view.snap))throw Error('박자 설정을 읽을 수 없어요.')
+  const music=await decodeBeat(beat,state.bpm)
+  if(music.duration<1||music.duration>20)throw Error('반주 길이를 확인하세요.')
+  const loaded=[]
+  for(const asset of fonts){
+   const id='FlowcutLocal'+(++fontCount)
+   const face=await new FontFace(id,await asset.file.arrayBuffer()).load()
+   loaded.push({...asset,face,newId:id})
+  }
+  // Validate and decode before replacing an open project. No ASR is run.
+  const result=await runJob('local',{action:'decode',file:video})
+  if(cancelled)throw Error('불러오기를 취소했어요.')
+  const {width,height,duration,pcm}=result
+  ProjectFile.validate(state,defaults,tempos,duration)
+  const buffer=new AudioBuffer({length:pcm.length,numberOfChannels:1,sampleRate:48000})
+  buffer.copyToChannel(pcm,0)
+  const mapping=new Map(loaded.map(entry=>[entry.id,entry.newId]))
+  for(const s of [state.style,...state.clips.map(c=>c.style)]){
+   if(mapping.has(s.font))s.font=mapping.get(s.font)
+   else if(s.font.startsWith('FlowcutLocal'))s.font=defaults.font
+  }
+  const src=URL.createObjectURL(video)
+  clearProject()
+  if(url)URL.revokeObjectURL(url)
+  url=src;file=video;info={width,height,duration};speech=buffer
+  for(const {newId,face,file:f} of loaded){
+   document.fonts.add(face);$('font').add(new Option(f.name,newId));fontAssets.set(newId,f)
+  }
+  ;({words,clips,selected,style,end,manual,bpm}=state)
+  seq=Math.max(seq,...clips.map(c=>c.id))
+  for(const id of ['zoom','snap','sort','search','lang','model','quality'])$(id).value=view[id]
+  showModelSize()
+  $('vol').value=view.volume;gain.gain.value=view.volume/100
+  $('beat').value=bpm;beatFiles.set(bpm,Promise.resolve(beat))
+  beats[bpm]=Promise.resolve(music);backing=music
+  $('resolution').textContent=width+' × '+height
+  $('filename').textContent=file.name
+  $('addword').disabled=false
+  at=Math.min(view.at,end)
+  setSource(src);sizePreview(width,height);fit();sync();list();draw();wave()
+  if(!clips.length&&Number.isFinite(view.sourceTime))videos[front].currentTime=clamp(view.sourceTime,0,duration)
+  document.querySelector('.styles details').open=!!view.details
+  $('scroll').scrollLeft=view.left;$('words').scrollTop=view.top
+  document.querySelector('.styles .inside').scrollTop=Number.isFinite(view.stylesTop)?view.stylesTop:0
+  say('편집 파일 열기 완료 · '+clips.length+'개 클립 · '+fmt(at))
+ }catch(e){say('편집 파일 열기 실패 · '+e.message)}finally{lock(false)}
+}
+$('openProject').onclick=()=>$('projectInput').click()
+$('projectInput').onchange=e=>{const f=e.target.files[0];e.target.value='';openProject(f)}
+$('saveProject').onclick=saveProject
 function draftId(f){return 'flowcut.v11:'+JSON.stringify([f.name,f.size,f.lastModified])}
 let backupTimer
 function planBackup(){clearTimeout(backupTimer);backupTimer=setTimeout(backup,330)}
@@ -295,10 +438,11 @@ function clearProject(){
 }
 function pick(f){
  if(busy||!f)return
+ if(/\.flowcut$/i.test(f.name))return openProject(f)
 
- if(clips.length&&!confirm('현재 편집 내용을 지우고 새 영상을 여시겠어요?'))return
+ if((clips.length||words.length)&&!confirm('현재 편집 내용을 지우고 새 영상을 여시겠어요?'))return
  clearProject();file=f;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f)
- $('filename').textContent=f.name;$('auto').disabled=$('analyze').disabled=false;setSource(url);say('언어를 선택하고 수동편집 또는 자동생성을 누르세요.')
+ $('saveProject').disabled=false;$('filename').textContent=f.name;$('auto').disabled=$('analyze').disabled=false;setSource(url);say('언어를 선택하고 수동편집 또는 자동생성을 누르세요.')
  let saved
  try{saved=JSON.parse(sessionStorage.getItem(draftId(f)))}catch{}
  if(saved&&confirm('이 탭에 남은 편집 내용을 복구할까요? 선택한 원본으로 PC에서 복구합니다.'))analyzeFile(saved)
@@ -694,7 +838,11 @@ function pasteClip(){
  insert(clip.w,at,true,{...clip,text:clip.text??(w.text===source.text?undefined:source.text)})
 }
 document.addEventListener('keydown',e=>{
- if(busy||$('replaceDialog').open||$('edit').open||$('result').open||e.target.matches('input,select,textarea'))return
+ if(busy||$('replaceDialog').open||$('edit').open||$('result').open)return
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&file){
+  e.preventDefault();if(!e.repeat)saveProject();return
+ }
+ if(e.target.matches('input,select,textarea'))return
  if(e.target.isContentEditable||e.isComposing||e.defaultPrevented)return
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey){
   const key=e.key.toLowerCase()
