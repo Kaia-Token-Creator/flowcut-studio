@@ -3,11 +3,11 @@ import {Input,BlobSource,ALL_FORMATS,AudioSampleSink,CanvasSink,Output,BufferTar
 const SR=48000
 const progress=text=>postMessage({text})
 const rest=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-async function decode(input,track){
+async function decode(input,track,skipASR){
  const audio=await input.getPrimaryAudioTrack()
  if(!audio||!await audio.canDecode())throw Error('브라우저가 음성을 읽을 수 없어요. AAC 음성이 있는 MP4를 선택하세요.')
  const duration=await track.computeDuration()
- if(!(duration>0&&duration<=300.1))throw Error('5분 이하 영상을 선택하세요.')
+ if(!(duration>0&&duration<=1800.1))throw Error('30분 이하 영상을 선택하세요.')
  const pcm=new Float32Array(Math.ceil(duration*SR))
  const sink=new AudioSampleSink(audio)
  let prev=-1,tmp=new Float32Array(0)
@@ -28,7 +28,7 @@ async function decode(input,track){
   if(pct>prev){progress('오디오 읽는 중 · '+pct+'%');prev=pct}
  }
  // Decimate only the recognition copy. Keep the 48 kHz voice for playback.
- const samples=new Float32Array(Math.floor(pcm.length/3))
+ const samples=new Float32Array(skipASR?0:Math.floor(pcm.length/3))
  for(let i=1;i<samples.length;i++){
   const j=3*i
   samples[i]=(pcm[j-2]+2*pcm[j-1]+3*pcm[j]+2*pcm[j+1]+pcm[j+2])/9
@@ -152,10 +152,10 @@ self.onmessage=async({data})=>{
  if('caption' in data){resolveInk(data.caption);return}
  let input
  try{
-  input=new Input({formats:ALL_FORMATS,source:new BlobSource(data.file)})
+  input=new Input({formats:ALL_FORMATS,source:new BlobSource(data.file,{maxCacheSize:4*1024*1024})})
   const track=await input.getPrimaryVideoTrack()
   if(!track)throw Error('영상 트랙을 찾을 수 없습니다.')
-  if(data.action==='decode')await decode(input,track)
+  if(data.action==='decode')await decode(input,track,data.skipASR)
   else await render(track,data)
  }catch(err){console.error(err);postMessage({error:err.message||String(err)})}
  finally{input?.dispose()}

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Flowcut — 어절 영상 편집기</title><link rel="stylesheet" href="./studio/style.css?v=42"></head>
-<body><header><div class="brand"><i>///</i> flowcut</div><span class="badge">LOCAL 4.2</span><span class="divider"></span><span id="filename">새 프로젝트</span>
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>Flowcut — 어절 영상 편집기</title><link rel="stylesheet" href="./studio/style.css?v=43"></head>
+<body><header><div class="brand"><i>///</i> flowcut</div><span class="badge">LOCAL 4.3</span><span class="divider"></span><span id="filename">새 프로젝트</span>
 <input id="projectInput" type="file" accept=".flowcut" hidden>
 <button id="openProject" title="원본과 편집 정보가 담긴 .flowcut 열기" data-icon="folder">편집 열기</button>
 <button id="saveProject" title="원본 영상·반주·편집 정보를 .flowcut으로 저장 (Ctrl+S)" data-icon="save" disabled>편집 저장</button>
@@ -11,10 +11,10 @@
 <section class="preview"><div class="top"><h2 data-icon="screen">미리보기</h2><span id="resolution">원본 비율</span><label class="btn" for="file" data-icon="folder">영상 선택</label></div>
 <div id="screen">
 <div id="stage" hidden><video muted playsinline preload="auto"></video><video muted playsinline preload="auto" hidden></video><canvas id="caption"></canvas></div>
-<label id="drop" for="file"><div class="symbol" data-icon="upload"></div><strong>영상을 끌어다 놓으세요</strong><span>또는 클릭해서 내 PC에서 선택</span><small>MP4 · MOV · WEBM · .flowcut &nbsp; / &nbsp; 최대 5분 · 원본은 이 PC에만 남아요</small></label>
+<label id="drop" for="file"><div class="symbol" data-icon="upload"></div><strong>영상을 끌어다 놓으세요</strong><span>또는 클릭해서 내 PC에서 선택</span><small>MP4 · MOV · WEBM · .flowcut &nbsp; / &nbsp; 최대 30분 · 용량 제한 없음 · 원본은 이 PC에만 남아요</small></label>
 <input id="file" type="file" accept="video/*,.flowcut" hidden></div>
 <div class="controls"><button id="home" data-icon="home" title="처음으로"></button><button id="play" data-icon="play" title="재생 / 일시정지 (Space)"></button><span id="clock">00:00.00</span><span id="duration">/ 00:16.00</span><div class="grow"></div><button id="full" data-icon="full" title="전체 화면"></button></div>
-<div class="analyze"><select id="lang" aria-label="영상 음성 언어"><option value="ko">한국어</option><option value="en">English</option></select><select id="model" aria-label="분석 모드"><option value="base">발음 정렬 · 436MB</option><option value="small" selected>정밀 인식 · 약 610MB</option><option value="tiny">가볍게 · 42MB</option><option value="manual">직접 구간 지정</option></select><button id="analyze" disabled>수동편집</button><button id="auto" title="선택한 반주에 원본 순서대로 랩 배치" class="primary" data-icon="spark" disabled>자동생성</button><span id="message" role="status">첫 분석 시 모델 다운로드 · 영상 업로드 없음</span></div></section>
+<div class="analyze"><select id="lang" aria-label="영상 음성 언어"><option value="ko">한국어</option><option value="en">English</option></select><select id="model" aria-label="분석 모드"><option value="base">발음 정렬 · 436MB</option><option value="small" selected>정밀 인식 · 약 610MB</option><option value="tiny">가볍게 · 42MB</option><option value="manual">직접 구간 지정</option></select><button id="analyze" disabled>수동편집</button><button id="auto" title="반주를 먼저 선택한 뒤 자동생성" class="primary" data-icon="spark" disabled>자동생성</button><span id="message" role="status">첫 분석 시 모델 다운로드 · 영상 업로드 없음</span></div></section>
 <section class="styles"><div class="top"><h2 data-icon="type">자막 스타일</h2><label class="toggle"><input id="show" type="checkbox" checked>표시</label></div>
 <div class="inside"><input id="text" placeholder="배치한 어절 선택" maxlength="80" disabled aria-label="클립 자막">
 <div id="presets"></div>
@@ -47,11 +47,18 @@
 <div class="grow"></div><button id="adjust" title="선택한 어절의 원본 구간 수정">발음 보정</button><button id="duplicate" data-icon="copy" title="복제"></button><button id="delete" data-icon="trash" title="선택 삭제"></button>
 <label data-icon="magnet"><select id="snap" aria-label="박자 맞춤" title="Alt 드래그로 자유 배치 · Alt + ← → 5ms 이동"><option value="1">1박</option><option value=".5">1/2박</option><option value=".25">1/4박</option><option value=".125" selected>1/8박</option><option value=".0625">1/16박</option><option value=".03125">1/32박</option><option value=".3333333333333333">셋잇단</option><option value="0">자유 · 5ms</option></select></label>
 <label data-icon="zoom"><input type="range" id="zoom" min="36" max="480" value="88" title="타임라인 확대"></label>
-<button id="cut" data-icon="cut">여기서 컷</button><label>끝 <input id="end" type="number" min=".04" max="300" step=".001" value="16">초</label></div>
+<button id="cut" data-icon="cut">여기서 컷</button><label>끝 <input id="end" type="number" min=".04" max="1800" step=".001" value="16">초</label></div>
 <div class="lanes"><aside><div>마디</div><div data-icon="film">영상 · 음성</div><div data-icon="music">반주</div></aside>
 <div id="scroll"><div id="rail"><div id="ruler"></div><div id="lane"></div><div id="wave" title="높고 밝은 막대는 소리가 강하게 치고 들어오는 지점입니다."></div><div id="shade"></div><div id="marker" title="드래그로 종료 위치 조절"></div><div id="cursor"></div><div id="ghost" hidden></div></div></div></div>
 <div class="bottom"><span id="hint">눈금을 클릭해 재생 위치를 바꾸세요.</span><div class="grow"></div><span>Ctrl+C / V &nbsp; 복사 / 붙여넣기 &nbsp; · &nbsp; Space &nbsp; 재생 / 정지 &nbsp; · &nbsp; Del &nbsp; 삭제</span></div></section>
 </main>
+<dialog id="songDialog" aria-labelledby="songTitle">
+<h2 id="songTitle">반주 선택</h2>
+<p id="songHint"></p>
+<select id="song" aria-label="자동생성 반주" style="width:100%"></select>
+<p><button id="audition">미리 듣기</button> <span id="songStatus" role="status"></span></p>
+<div class="pair"><button id="dismissSong">취소</button><div class="grow"></div><button class="primary" id="startSong">분석 시작</button></div>
+</dialog>
 <dialog id="edit"><form method="dialog"><h2>어절 수정</h2><input id="wordtext" maxlength="80" required placeholder="어절 입력"><div class="pair"><label>시작 (초)<input type="number" id="from" min="0" step=".0001" required></label><label>끝 (초)<input type="number" id="to" min="0" step=".0001" required></label></div><div class="pair"><button type="button" id="correct">자동 보정</button><button type="button" id="shorten">끝 −0.1초</button><button type="button" id="lengthen">끝 +0.1초</button></div><small>보관함의 변경은 이 어절을 사용한 클립에도 적용됩니다.</small><div id="problem"></div><div class="pair"><button type="button" id="sample" data-icon="play">듣기</button><div class="grow"></div><button type="button" id="cancel">취소</button><button class="primary">저장</button></div></form></dialog>
 <dialog id="replaceDialog"><form method="dialog">
 <h2>자막 일괄 교정</h2>
@@ -62,4 +69,4 @@
 <div class="pair"><button id="cancelReplace" type="button">취소</button><button class="primary" id="confirmReplace" disabled>모두 바꾸기</button></div>
 </form></dialog>
 <dialog id="result"><video id="final" controls playsinline></video><div class="pair"><button id="closeResult">편집으로 돌아가기</button><div class="grow"></div><a id="saveResult" class="primary" download="Flowcut.mp4">MP4 저장</a></div></dialog>
-<button id="menu" hidden>어절 수정</button><script src="./studio/timing.js?v=32"></script><script src="./studio/rap.js?v=42"></script><script src="./studio/project.js?v=42"></script><script src="./studio/editor.js?v=42"></script></body></html>
+<button id="menu" hidden>어절 수정</button><script src="./studio/timing.js?v=43"></script><script src="./studio/rap.js?v=43"></script><script src="./studio/project.js?v=43"></script><script src="./studio/editor.js?v=43"></script></body></html>

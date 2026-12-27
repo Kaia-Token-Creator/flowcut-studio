@@ -5,10 +5,10 @@ const ProjectFile=(()=>{
  const requireValid=ok=>{if(!ok)throw Error('손상되었거나 지원하지 않는 편집 파일입니다. 현재 작업은 유지됩니다.')}
  const range=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max
  const str=(x,max=4096)=>typeof x==='string'&&x.length<=max
- function validate(state,defaults,tempos,duration=300.1){
+ function validate(state,defaults,tempos,duration=1800.1){
   const {words,clips,style,end,manual,bpm,selected}=state
-  requireValid(tempos.includes(bpm)&&range(end,.04,300)&&typeof manual==='boolean')
-  requireValid(Array.isArray(words)&&words.length<=50000&&Array.isArray(clips)&&clips.length<=600)
+  requireValid(tempos.includes(bpm)&&range(end,.04,1800)&&typeof manual==='boolean')
+  requireValid(Array.isArray(words)&&words.length<=50000&&Array.isArray(clips)&&clips.length<=6000)
   function checkStyle(s){
    requireValid(s&&Object.keys(s).length===Object.keys(defaults).length)
    for(const [key,v] of Object.entries(defaults)){
@@ -25,7 +25,7 @@ const ProjectFile=(()=>{
    requireValid(Number.isSafeInteger(c.id)&&c.id>0&&c.id<1e12&&!ids.has(c.id)&&Number.isInteger(c.w)&&words[c.w])
    ids.add(c.id)
    const w=words[c.w],rate=c.rate??1
-   requireValid(range(rate,.5,3)&&range(c.at,0,300)&&(w.end-w.start)/rate+c.at<=300.0001)
+   requireValid(range(rate,.5,3)&&range(c.at,0,1800)&&(w.end-w.start)/rate+c.at<=1800.0001)
    requireValid((c.text==null||str(c.text))&&(c.accent==null||range(c.accent,.1,3)))
    checkStyle(c.style)
    if(c.knots!=null){

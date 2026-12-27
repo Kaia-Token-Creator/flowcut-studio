@@ -90,7 +90,7 @@ const Rap = (() => {
  function arrange(words,x,buf,bpm,room=1){
   const list=words.map((w,i)=>({...w,i})).filter(w=>!w.joined).sort((a,b)=>a.start-b.start)
   if(!list.length)throw Error('인식한 어절이 없어요. 언어나 분석 모드를 확인하세요.')
-  if(list.length>600)throw Error('600어절을 넘었어요. 짧은 영상으로 나눠 주세요.')
+  if(list.length>6000)throw Error('6000어절을 넘었어요. 짧은 영상으로 나눠 주세요.')
   const hits=targets(buf,bpm),step=15/bpm
   const hitAt=k=>hits[k%hits.length]
   const profiles=[]
@@ -156,10 +156,10 @@ const Rap = (() => {
    slot=(slot+1)%pattern.length
    beam=[...choices.values()].sort((a,b)=>a.cost-b.cost).slice(0,20)
   }
-  let node=beam.find(v=>v.stop<=300)
+  let node=beam.find(v=>v.stop<=1800)
   if(!node&&room>0)return arrange(words,x,buf,bpm,room===1 ? .38:0)
-  if(!node||node.stop>300)throw Error('배치 결과가 5분을 넘어요. 더 짧은 구간을 사용하세요.')
-  const end=Math.min(300,Math.ceil((node.stop+.12)/(2*step))*2*step)
+  if(!node||node.stop>1800)throw Error('배치 결과가 30분을 넘어요. 더 짧은 구간을 사용하세요.')
+  const end=Math.min(1800,Math.ceil((node.stop+.12)/(2*step))*2*step)
   const clips=[]
   for(;node.parent;node=node.parent){
    const {w,at,rate,k}=node

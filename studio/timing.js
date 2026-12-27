@@ -2,6 +2,25 @@
 // Decode the acoustic peaks once, keeping CTC blanks between repeated labels.
 // A monotonic edit path can skip recognition errors on either side.
 function alignTranscript(words,{frames,blank,space,vocab}){
+ // Bound the alignment matrix for long recordings. Keep context at each edge.
+ if(frames.length>3000){
+  const hints=[],separators=[]
+  frames.forEach((f,i)=>{if(f.best===space)separators.push(i*4+2)})
+  for(let i=0;i<words.length;){
+   let j=i+1
+   while(j<words.length&&j-i<100&&words[j].start<words[i].start+45)j++
+   const start=Math.max(0,Math.floor(words[i].start*50)-75)
+   const stop=Math.min(start+3000,Math.ceil(words[j-1].end*50)+75)
+   const group=words.slice(i,j).map(w=>({...w,start:w.start-start/50,end:w.end-start/50}))
+   const part=alignTranscript(group,{frames:frames.slice(start,stop),blank,space,vocab})
+   for(const h of part.hints){
+    if(h.a!=null){h.a+=start*4;h.b+=start*4}
+    hints.push(h)
+   }
+   i=j
+  }
+  return {hints,separators}
+ }
  const peaks=[],separators=[],letters=[],groups=words.map(()=>[])
  let prev=-1
  for(let t=0;t<frames.length;t++){
