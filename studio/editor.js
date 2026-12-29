@@ -349,21 +349,27 @@ async function saveProject(){
  const state=JSON.parse(snapshot()),view=projectView()
  lock(true);$('stopjob').hidden=true;say('원본 영상과 편집 정보를 묶는 중…')
  try{
+  const target=(file.name.replace(/\.[^.]+$/,'')||'Flowcut')+'.flowcut'
+  const handle=await chooseTarget(target)
   const ids=new Set([style.font,...clips.map(c=>c.style.font)])
   const fonts=[...ids].filter(id=>fontAssets.has(id)).map(id=>({id,file:fontAssets.get(id)}))
   ProjectFile.validate(state,defaults,availableTempos())
   const beat=await beatFile(bpm)
   const blob=ProjectFile.pack(state,view,file,beat,fonts)
-  const link=document.createElement('a')
-  link.href=URL.createObjectURL(blob)
-  link.download=(file.name.replace(/\.[^.]+$/,'')||'Flowcut')+'.flowcut'
-  document.body.append(link);link.click();link.remove()
-  setTimeout(()=>URL.revokeObjectURL(link.href),120000)
-  say('편집 파일 다운로드 시작 · '+(blob.size/1048576).toFixed(1)+' MB · 원본 영상 포함')
- }catch(e){say('편집 파일 저장 실패 · '+e.message)}finally{lock(false)}
+  say(await saveLocal(blob,target,handle))
+ }catch(e){say(e.name==='AbortError'?'저장 취소':'편집 파일 저장 실패 · '+e.message+' · 복구에서 편집 정보를 저장하세요.')}finally{lock(false)}
 }
 async function openProject(blob){
  if(!blob||busy)return
+ if(/\.(json|txt)$/i.test(blob.name)){
+  try{
+   if(blob.size>64*1024*1024)throw Error()
+   const d=JSON.parse(await blob.text())
+   if(!Array.isArray(d.source)||!Number.isSafeInteger(d.source[1]))throw Error()
+   ProjectFile.validate(JSON.parse(d.state),defaults,availableTempos())
+   return await rescue(d)
+  }catch{say('편집 백업을 읽을 수 없어요.');return}
+ }
  if((clips.length||words.length)&&!confirm('편집 파일을 열면 현재 작업을 교체합니다. 계속할까요?'))return
  pause();cancelled=false;lock(true);say('편집 파일을 확인하는 중…')
  try{
@@ -1031,7 +1037,7 @@ function pasteClip(){
  shiftGroup(group,at-bounds(group).left,true,group[0],true)
 }
 document.addEventListener('keydown',e=>{
- if(busy||$('songDialog').open||$('replaceDialog').open||$('edit').open||$('result').open)return
+ if(busy||$('rescue').open||$('songDialog').open||$('replaceDialog').open||$('edit').open||$('result').open)return
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&file){
   e.preventDefault();if(!e.repeat)saveProject();return
  }
@@ -1066,6 +1072,7 @@ async function removeTemp(name){
  try{const dir=await navigator.storage.getDirectory();await dir.removeEntry(name)}catch{}
 }
 function clearResult(){
+ renderedFile=null
  if(resultUrl)URL.revokeObjectURL(resultUrl)
  resultUrl='';removeTemp(temporary);temporary=''
 }
@@ -1078,7 +1085,7 @@ async function cleanOld(){
   }
  }catch{}
 }
-cleanOld()
+if(!location.pathname.endsWith('/recover.html')&&!location.search.includes('recover=1'))cleanOld()
 $('quality').onchange=changed
 $('export').onclick=async()=>{
  if(!clips.some(c=>c.at<end))return say('컷 지점 앞에 어절을 놓아주세요.')
@@ -1101,6 +1108,7 @@ $('export').onclick=async()=>{
   return createImageBitmap(canvas)
  })
  canvas.width=canvas.height=1
+ renderedFile=r.result
  resultUrl=URL.createObjectURL(r.result)
  $('download').href=resultUrl
  $('showResult').hidden=false;$('download').hidden=false;$('export').hidden=true
@@ -1114,3 +1122,95 @@ $('closeResult').onclick=()=>$('result').close()
 $('result').onclose=()=>{$('final').pause();$('final').removeAttribute('src');$('final').load()}
 window.onbeforeunload=e=>{if((clips.length&&$('download').hidden)||busy){e.preventDefault();e.returnValue=''}}
 sync();list();draw();loadBeat()
+
+async function saveLocal(blob,name,handle){
+ if(!handle){
+  const link=document.createElement('a')
+  link.download=name;link.href=URL.createObjectURL(blob)
+  document.body.append(link);link.click();link.remove()
+  setTimeout(()=>URL.revokeObjectURL(link.href),600000)
+  return '다운로드 요청 · 완료 여부를 확인하세요.'
+ }
+ const stream=await handle.createWritable()
+ await blob.stream().pipeTo(stream)
+ const saved=await handle.getFile()
+ if(saved.size!==blob.size)throw Error('저장된 파일의 크기가 다릅니다.')
+ return '저장 완료 · '+saved.name
+}
+const chooseTarget=name=>window.showSaveFilePicker?window.showSaveFilePicker({suggestedName:name}):null
+const report=text=>$('rescueStatus').textContent=text
+let pendingDraft=null,renderedFile=null
+function recoveryAction(row,label,fn){
+ const b=document.createElement('button')
+ b.textContent=label
+ b.onclick=async()=>{b.disabled=true
+  try{await fn()}catch(err){report(err.name==='AbortError'?'취소했어요.':err.message+' · 편집 정보는 복사해서 메모장에도 저장할 수 있어요.')}
+  finally{b.disabled=false}
+ }
+ row.append(b)
+}
+function rowFor(root,title){
+ const row=document.createElement('section'),p=document.createElement('p')
+ p.textContent=title;row.style.overflowWrap='anywhere';row.append(p);root.append(row);return row
+}
+function showDraft(d){
+ const state=JSON.parse(d.state),name=d.source[0]
+ const row=rowFor($('drafts'),name+' · '+state.clips.length+'클립 · '+fmt(state.end)+' · '+state.bpm+' BPM')
+ const json=JSON.stringify(d),target=name+'.flowcut.json'
+ recoveryAction(row,'편집 정보 저장',async()=>report(await saveLocal(new Blob([json],{type:'application/json'}),target,await chooseTarget(target))))
+ recoveryAction(row,'복사',async()=>{await navigator.clipboard.writeText(json);report('메모장에 붙여넣고 UTF-8 텍스트 파일로 저장하세요.')})
+ recoveryAction(row,'원본 영상 연결',()=>{pendingDraft=d;$('relink').click()})
+}
+$('relink').onchange=async e=>{
+ const f=e.target.files[0],d=pendingDraft;e.target.value=''
+ if(!f||!d||busy)return
+ if(f.size!==d.source[1])return report('원본과 파일 크기가 달라요. 같은 원본 영상을 선택하세요.')
+ if((f.name!==d.source[0]||f.lastModified!==d.source[2])&&!confirm('이름이나 수정일이 달라요. 같은 원본이 맞나요?'))return
+ try{
+  const state=JSON.parse(d.state)
+  ProjectFile.validate(state,defaults,availableTempos())
+  if(!(Number(d.volume)>=0&&Number(d.volume)<=100))throw Error('볼륨 설정 오류')
+  if((clips.length||words.length)&&!confirm('현재 편집을 복구본으로 교체할까요?'))return
+  $('rescue').close()
+  if(url)URL.revokeObjectURL(url)
+  file=f;url=URL.createObjectURL(f);$('filename').textContent=f.name;setSource(url)
+  await analyzeFile(d)
+ }catch(err){report(err.message)}
+}
+async function rescue(imported){
+ if(busy)return
+ pause();report('');$('drafts').replaceChildren();$('movies').replaceChildren()
+ $('rescue').showModal()
+ if(imported)showDraft(imported)
+ else{
+  if(file&&info&&speech)showDraft({source:[file.name,file.size,file.lastModified],state:snapshot(),volume:$('vol').value,lang:$('lang').value,model:$('model').value})
+  try{
+   for(const key of Object.keys(sessionStorage)){
+    if(!key.startsWith('flowcut.v11:')||(file&&info&&key===draftId(file)))continue
+    try{showDraft({...JSON.parse(sessionStorage.getItem(key)),source:JSON.parse(key.slice('flowcut.v11:'.length))})}catch{}
+   }
+  }catch{}
+ }
+ if(!$('drafts').childElementCount)report('이 탭에 임시 편집본이 없어요. 기존 편집 탭을 복제한 뒤 복제 탭 주소창에 복구 주소를 입력하세요.')
+ try{
+  const dir=await navigator.storage.getDirectory()
+  for await(const [name,h] of dir.entries()){
+   if(!/^flowcut-[a-f0-9-]+\.mp4$/.test(name)||h.kind!=='file')continue
+   const f=await h.getFile()
+   if(!f.size)continue
+   const row=rowFor($('movies'),new Date(f.lastModified).toLocaleString()+' · '+(f.size/1048576).toFixed(1)+' MB')
+   recoveryAction(row,'MP4 저장',async()=>report(await saveLocal(f,'Flowcut-recovered.mp4',await chooseTarget('Flowcut-recovered.mp4'))))
+  }
+ }catch{}
+ if(!$('movies').childElementCount)$('movies').textContent='남은 파일이 없습니다.'
+}
+$('recoverBtn').onclick=()=>rescue()
+$('closeRescue').onclick=()=>$('rescue').close()
+for(const id of ['download','saveResult'])$(id).onclick=async e=>{
+ if(!renderedFile||!window.showSaveFilePicker)return
+ e.preventDefault()
+ const f=renderedFile
+ try{say(await saveLocal(f,'Flowcut.mp4',await chooseTarget('Flowcut.mp4')))}
+ catch(err){say(err.name==='AbortError'?'저장 취소':'MP4 저장 실패 · '+err.message+' · 복구 메뉴를 확인하세요.')}
+}
+if(location.pathname.endsWith('/recover.html')||location.search.includes('recover=1'))rescue()
