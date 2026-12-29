@@ -98,3 +98,5 @@ header #saveProject{color:var(--green)}
 
 .clip.moving{z-index:3;pointer-events:none;opacity:.9;cursor:grabbing}
 .clip.copy-origin{opacity:.65;pointer-events:none;border-style:dashed}
+
+#result .pair{flex-wrap:wrap}#mp4Status:empty{display:none}#mp4Status,#sourceError{overflow-wrap:anywhere}#sourceAgain{max-width:100%}#scroll{overscroll-behavior-x:contain}

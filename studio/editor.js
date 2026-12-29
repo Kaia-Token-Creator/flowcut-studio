@@ -240,10 +240,20 @@ function pause(){
  videos.forEach(v=>v.pause());$('play').innerHTML=icon('play');lastClip=null
  stopListening()
 }
+let manualScrollUntil=0
+$('scroll').addEventListener('wheel',e=>{
+ const el=e.currentTarget
+ if(e.ctrlKey||e.metaKey||busy||el.scrollWidth<=el.clientWidth)return
+ const delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY
+ if(!delta||!e.cancelable)return
+ e.preventDefault()
+ manualScrollUntil=performance.now()+2500
+ el.scrollLeft+=delta*(e.deltaMode===1?32:e.deltaMode===2?el.clientWidth:1)
+},{passive:false})
 function preview(){
  $('clock').textContent=fmt(at);$('cursor').style.left=at*px()+'px'
  const scroll=$('scroll')
- if(playing&&(at*px()>scroll.scrollLeft+scroll.clientWidth-10||at*px()<scroll.scrollLeft))scroll.scrollLeft=at*px()-50
+ if(playing&&performance.now()>manualScrollUntil&&(at*px()>scroll.scrollLeft+scroll.clientWidth-10||at*px()<scroll.scrollLeft))scroll.scrollLeft=at*px()-50
  let c=visibleAt(at)
  if(c!==lastClip||!playing)paint(cv,c)
  if(!info||!clips.length){paint(cv,null);return}
@@ -311,7 +321,7 @@ async function play(){
  videos.forEach(v=>v.muted=true)
  const data=voiceTrack(),voice=ac.createBuffer(1,data.length,48000)
  voice.copyToChannel(data,0)
- startTime=ac.currentTime+.06-at
+ manualScrollUntil=0;startTime=ac.currentTime+.06-at
  const music=source(buf,gain);music.loop=true;music.start(startTime+at,at%buf.duration,end-at);nodes.push(music)
  const s=source(voice);s.start(startTime+at,at,end-at);nodes.push(s)
  playing=true;lastClip=undefined;$('play').innerHTML=icon('pause')
@@ -350,6 +360,7 @@ async function saveProject(){
  lock(true);$('stopjob').hidden=true;say('원본 영상과 편집 정보를 묶는 중…')
  try{
   const target=(file.name.replace(/\.[^.]+$/,'')||'Flowcut')+'.flowcut'
+  if(!await sourceAvailable())return
   const handle=await chooseTarget(target)
   const ids=new Set([style.font,...clips.map(c=>c.style.font)])
   const fonts=[...ids].filter(id=>fontAssets.has(id)).map(id=>({id,file:fontAssets.get(id)}))
@@ -1037,7 +1048,7 @@ function pasteClip(){
  shiftGroup(group,at-bounds(group).left,true,group[0],true)
 }
 document.addEventListener('keydown',e=>{
- if(busy||$('rescue').open||$('songDialog').open||$('replaceDialog').open||$('edit').open||$('result').open)return
+ if(busy||$('sourceLost').open||$('rescue').open||$('songDialog').open||$('replaceDialog').open||$('edit').open||$('result').open)return
  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'&&file){
   e.preventDefault();if(!e.repeat)saveProject();return
  }
@@ -1089,8 +1100,10 @@ if(!location.pathname.endsWith('/recover.html')&&!location.search.includes('reco
 $('quality').onchange=changed
 $('export').onclick=async()=>{
  if(!clips.some(c=>c.at<end))return say('컷 지점 앞에 어절을 놓아주세요.')
- pause();lock(true);cancelled=false;backup();clearResult()
+ pause();lock(true);cancelled=false;backup()
  try{
+ if(!await sourceAvailable())return
+ clearResult()
  say('내 PC에서 인코더 준비 중…')
  const light=$('quality').value==='eco'
  const [width,height]=dims(info.width,info.height,light?1280:1920)
@@ -1108,12 +1121,16 @@ $('export').onclick=async()=>{
   return createImageBitmap(canvas)
  })
  canvas.width=canvas.height=1
- renderedFile=r.result
- resultUrl=URL.createObjectURL(r.result)
+ await checkVideo(r.result)
+ renderedFile=r.result.slice(0,r.result.size,'video/mp4')
+ resultUrl=URL.createObjectURL(renderedFile)
+ $('directMP4').href=resultUrl
+ $('directMP4').hidden=!window.showSaveFilePicker
+ $('mp4Status').textContent=''
  $('download').href=resultUrl
  $('showResult').hidden=false;$('download').hidden=false;$('export').hidden=true
  say('완료 · '+width+' × '+height+' · '+(r.codec==='avc'?'H.264':'VP9')+' · MP4 저장을 누르세요.')
- }catch(e){clearResult();say(e.message)}finally{lock(false)}
+ }catch(e){clearResult();if(await sourceAvailable())say('MP4 내보내기 실패 · '+e.message)}finally{lock(false)}
 }
 $('showResult').onclick=()=>{
  pause();$('final').src=$('saveResult').href=$('download').href;$('result').showModal()
@@ -1131,13 +1148,59 @@ async function saveLocal(blob,name,handle){
   setTimeout(()=>URL.revokeObjectURL(link.href),600000)
   return '다운로드 요청 · 완료 여부를 확인하세요.'
  }
+ if(/\.mp4$/i.test(name))await checkVideo(blob)
  const stream=await handle.createWritable()
  await blob.stream().pipeTo(stream)
  const saved=await handle.getFile()
- if(saved.size!==blob.size)throw Error('저장된 파일의 크기가 다릅니다.')
+ if(!saved.size||saved.size!==blob.size)throw Error('저장된 파일의 크기가 다릅니다.')
  return '저장 완료 · '+saved.name
 }
-const chooseTarget=name=>window.showSaveFilePicker?window.showSaveFilePicker({suggestedName:name}):null
+const mp4Options=name=>({
+ suggestedName:name,excludeAcceptAllOption:true,
+ types:[{description:'MP4 동영상',accept:{'video/mp4':['.mp4']}}]
+})
+async function chooseTarget(name){
+ if(!window.showSaveFilePicker)return null
+ if(!/\.mp4$/i.test(name))return window.showSaveFilePicker({suggestedName:name})
+ const handle=await window.showSaveFilePicker(mp4Options(name))
+ if(!/\.mp4$/i.test(handle.name))throw Error('파일명 끝에 .mp4를 붙여 주세요.')
+ return handle
+}
+async function checkVideo(blob){
+ if(!blob?.size)throw Error('영상 파일이 비어 있습니다.')
+ await blob.slice(0,64).arrayBuffer()
+ await blob.slice(-64).arrayBuffer()
+}
+$('cancelSource').onclick=()=>$('sourceLost').close()
+$('sourceAgain').onchange=async e=>{
+ const input=e.target,chosen=input.files[0]
+ input.value=''
+ if(!chosen||busy)return
+ input.disabled=true
+ try{
+  const video=/\.flowcut$/i.test(chosen.name)?(await ProjectFile.unpack(chosen,defaults,availableTempos())).video:chosen
+  if(video.size!==file.size)throw Error('기존 원본과 크기가 다릅니다. 같은 영상을 선택하세요.')
+  await checkVideo(video)
+  if(!$('sourceLost').open)return
+  if((video.name!==file.name||video.lastModified!==file.lastModified)&&!confirm('파일명이나 수정일이 다릅니다. 같은 원본 영상이 맞나요?'))return
+  const previous=url
+  file=video;url=URL.createObjectURL(file);setSource(url)
+  URL.revokeObjectURL(previous)
+  $('filename').textContent=file.name
+  backup();$('sourceLost').close();say('원본 재연결 완료 · MP4 내보내기를 다시 눌러 주세요.')
+ }catch(err){$('sourceError').textContent=err.message}
+ finally{input.disabled=false}
+}
+async function sourceAvailable(){
+ try{await checkVideo(file);return true}
+ catch{
+  backup()
+  $('sourceError').textContent=file?.name||''
+  if(!$('sourceLost').open)$('sourceLost').showModal()
+  say('원본 접근 불가 · 복구 메뉴에서 편집 정보도 따로 저장할 수 있어요.')
+  return false
+ }
+}
 const report=text=>$('rescueStatus').textContent=text
 let pendingDraft=null,renderedFile=null
 function recoveryAction(row,label,fn){
@@ -1200,17 +1263,37 @@ async function rescue(imported){
    if(!f.size)continue
    const row=rowFor($('movies'),new Date(f.lastModified).toLocaleString()+' · '+(f.size/1048576).toFixed(1)+' MB')
    recoveryAction(row,'MP4 저장',async()=>report(await saveLocal(f,'Flowcut-recovered.mp4',await chooseTarget('Flowcut-recovered.mp4'))))
+   if(window.showSaveFilePicker)recoveryAction(row,'바로 다운로드',async()=>report(await saveLocal(f,'Flowcut-recovered.mp4',null)))
   }
  }catch{}
  if(!$('movies').childElementCount)$('movies').textContent='남은 파일이 없습니다.'
 }
 $('recoverBtn').onclick=()=>rescue()
 $('closeRescue').onclick=()=>$('rescue').close()
+function mp4Message(msg){
+ $('mp4Status').textContent=msg
+ say(msg)
+}
+$('directMP4').onclick=()=>mp4Message('다운로드 요청 · 브라우저의 다운로드 목록에서 확인하세요.')
+let savingVideo=false
 for(const id of ['download','saveResult'])$(id).onclick=async e=>{
- if(!renderedFile||!window.showSaveFilePicker)return
+ if(!renderedFile||savingVideo||busy){e.preventDefault();return}
+ if(!window.showSaveFilePicker){
+  mp4Message('다운로드 요청 · 브라우저의 다운로드 목록에서 확인하세요.')
+  return
+ }
  e.preventDefault()
  const f=renderedFile
- try{say(await saveLocal(f,'Flowcut.mp4',await chooseTarget('Flowcut.mp4')))}
- catch(err){say(err.name==='AbortError'?'저장 취소':'MP4 저장 실패 · '+err.message+' · 복구 메뉴를 확인하세요.')}
+ savingVideo=true
+ lock(true);$('stopjob').hidden=true
+ try{
+  const handle=await chooseTarget('Flowcut.mp4')
+  mp4Message('MP4 파일을 쓰는 중입니다. 탭을 닫지 마세요.')
+  mp4Message(await saveLocal(f,'Flowcut.mp4',handle))
+ }catch(err){
+  if(err.name==='AbortError'){mp4Message('저장 취소 · 렌더링 결과는 유지됩니다.');return}
+  if(!$('result').open)$('showResult').click()
+  mp4Message('저장 실패 · '+err.message+' · 바로 다운로드를 눌러 주세요.')
+ }finally{savingVideo=false;lock(false)}
 }
 if(location.pathname.endsWith('/recover.html')||location.search.includes('recover=1'))rescue()
