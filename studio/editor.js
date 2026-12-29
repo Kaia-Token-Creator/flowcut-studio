@@ -21,7 +21,7 @@ const say=t=>$('message').textContent=t,clamp=(x,l,h)=>Math.max(l,Math.min(h,x))
 const fmt=t=>[Math.floor(t/60),Math.floor(t%60)].map(v=>String(v).padStart(2,'0')).join(':')+'.'+String(Math.floor(t*1000+1e-6)%1000).padStart(3,'0')
 const defaults={font:'sans-serif',bold:true,italic:false,underline:false,size:11,x:50,y:78,color:'#ffffff',stroke:'#08080a',width:6,bg:'#101116',opacity:0,shadow:'#000000',blur:8,depth:5,angle:0,spacing:0,radius:14,show:true,gradient:false,second:'#ff4177'}
 let style={...defaults},words=[],clips=[],selected=null,seq=0,file=null,url='',info=null,at=0,end=16,bpm=90,manual=false,busy=false
-const videos=[...document.querySelectorAll('video')],cv=$('caption'),active=()=>clips.find(c=>c.id===selected),word=c=>words[c.w],speed=c=>c.rate||1,lengthOf=c=>(word(c).end-word(c).start)/speed(c),finish=c=>c.at+lengthOf(c),textOf=c=>c.text??word(c).text
+const videos=[...document.querySelectorAll('video')],cv=$('caption'),active=()=>clips.find(c=>c.id===selected),word=c=>c.trim?{...words[c.w],start:words[c.w].start+c.trim}:words[c.w],speed=c=>c.rate||1,lengthOf=c=>(word(c).end-word(c).start)/speed(c),finish=c=>c.at+lengthOf(c),textOf=c=>c.text??word(c).text
 // The DOM paints in this same order. Split only the playback plan, so
 // moving or deleting an overlapping clip reveals the original underneath.
 let spans=[]
@@ -255,7 +255,7 @@ function preview(){
  if(Math.abs(next.currentTime-t)<Math.abs(old.currentTime-t)){old.hidden=true;front=1-front;next.hidden=false}
  const vid=videos[front]
  if(Math.abs(vid.currentTime-t)>.008)vid.currentTime=t
- if(c&&playing){vid.muted=true;vid.playbackRate=speed(c);vid.play().catch(()=>{})}
+ if(c&&playing){vid.muted=true;vid.playbackRate=Math.min(16,speed(c));vid.play().catch(()=>{})}
  const upcoming=spans.find(k=>k.at>at)
  if(upcoming){
   const u=upcoming.clip
@@ -504,7 +504,7 @@ $('auto').onclick=()=>{
  pause()
  song.innerHTML=$('beat').innerHTML
  song.value=String(bpm)
- $('songHint').textContent=words.length?'기존 어절을 새 반주에 맞춰 다시 배치합니다.':'반주를 고르고 시작을 누르면 영상 분석이 시작됩니다.'
+ $('songHint').textContent=words.length?'기존 어절을 새 반주에 맞춰 다시 배치합니다.':'첫 파형을 1·3박에 맞추고 한 박보다 긴 어절만 줄입니다.'
  $('startSong').textContent=words.length?'다시 배치':'분석 시작'
  songDialog.showModal()
 }
@@ -539,7 +539,7 @@ $('startSong').onclick=async()=>{
  try{await generate()}catch(e){say(e.message)}finally{lock(false)}
 }
 async function generate(warning=''){
- say('반주와 목소리 강세를 맞추는 중…')
+ say('첫 파형을 1·3박에 맞추는 중…')
  const buf=await loadBeat()
  if(cancelled)throw Error('작업을 취소했어요.')
  // Reuse per-occurrence caption corrections and styling, even from v3.1 drafts.
@@ -552,7 +552,7 @@ async function generate(warning=''){
  groupIds=[];end=plan.end;manual=false;selected=null;at=0
  $('scroll').scrollLeft=0;sync();draw()
  const check=clips.filter(c=>word(c).review).length
- say(warning+clips.length+'어절 · '+bpm+' BPM · 재생으로 확인'+(check?' · 확인 필요 '+check+'개':''))
+ say(warning+clips.length+'어절 · 1·3박 · '+bpm+' BPM · 재생으로 확인'+(check?' · 확인 필요 '+check+'개':''))
 }
 async function analyzeFile(saved,auto=false){
  if((clips.length||words.length)&&!confirm('새로 분석하면 수정한 자막과 배치가 초기화됩니다. 기존 자막으로 다시 배치하려면 취소 후 자동생성을 누르세요. 계속할까요?'))return
@@ -730,7 +730,7 @@ $('edit').querySelector('form').onsubmit=e=>{
  if(old?.joined)w.joined=true
  for(const c of clips)if(c.w===editing){
   if(w.text!==old.text)delete c.text
-  if(w.start!==old.start||w.end!==old.end)delete c.knots
+  if(w.start!==old.start||w.end!==old.end){delete c.knots;delete c.trim}
  }
  words[editing<0?words.length:editing]=w;$('edit').close();list();sync();extend();draw()
 }
@@ -747,8 +747,8 @@ function stretchGeometry(c,side,boundary){
  const left=side==='left',fixed=left?finish(c):c.at
  const raw=word(c).end-word(c).start
  const available=left?fixed:1800-fixed
- const duration=clamp(left?fixed-boundary:boundary-fixed,raw/3,Math.min(raw*2,available))
- const rate=clamp(raw/duration,.5,3)
+ const duration=clamp(left?fixed-boundary:boundary-fixed,raw/Math.max(3,speed(c)),Math.min(raw*2,available))
+ const rate=clamp(raw/duration,.5,Math.max(3,speed(c)))
  return {at:left?Math.max(0,fixed-raw/rate):fixed,rate}
 }
 function applyStretch(c,change){
@@ -950,7 +950,7 @@ function select(c){
  sync();draw(false)
 }
 function fits(w,t,c){
- return t>=0&&t+(words[w].end-words[w].start)/(c?speed(c):1)<=1800.000001
+ return t>=0&&t+(c?lengthOf(c):words[w].end-words[w].start)<=1800.000001
 }
 function insert(w,t,advance=false,copy=null){
  if(!words[w]||clips.length>=6000)return say('클립은 6000개까지 배치할 수 있습니다.')
