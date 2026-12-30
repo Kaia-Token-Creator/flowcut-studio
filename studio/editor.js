@@ -913,7 +913,7 @@ function draw(dirty=true){
  for(let i=0;i<width/zoom;i++){
  const tick=document.createElement('span')
  tick.style.left=i*zoom+'px';tick.textContent=i%4? '· '+(i%4+1):String(i/4+1).padStart(2,'0')
- if(i%4)tick.style.color='#72757c'
+ if(i%4===0)tick.className='bar'
  $('ruler').append(tick)
  }
  }
